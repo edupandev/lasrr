@@ -51,12 +51,16 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 ## 3. Como Gravar o Programa no Arduino Due
 
 1. Abra a **Arduino IDE**.
-2. Abra o arquivo [`arduino_due_dual_ptfh_speed.ino`](file:///C:/Users/fidal/.gemini/antigravity/scratch/meskernel-ptfh/arduino_due_dual_ptfh_speed.ino).
+2. Abra o arquivo [`arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino`](arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino).
+   - Instale a biblioteca **DueFlashStorage** (menu *Ferramentas → Gerenciar Bibliotecas*, busque "DueFlashStorage"). Ela guarda a configuração na memória flash do Due, que não tem EEPROM.
 3. No menu **Ferramentas (Tools)**:
    - **Placa (Board):** Selecione `Arduino Due (Programming Port)` *(se não estiver instalado, vá em Gerenciador de Placas e instale o pacote "Arduino SAM Boards (32-bits ARM Cortex-M3)")*.
    - **Porta (Port):** Selecione a porta COM correspondente ao `Arduino Due (Programming Port)`.
 4. Clique em **Carregar (Upload)**.
 5. Quando o carregamento terminar, o programa iniciará automaticamente e a velocidade será transmitida pela porta de programação a **115200 bps**.
+
+> [!NOTE]
+> Gravar um novo programa (Upload) apaga a memória flash do Due, inclusive a configuração salva. Depois de cada Upload, abra o `index.html` e salve a configuração de novo.
 
 ---
 
@@ -67,6 +71,18 @@ O servidor do projeto roda em background na porta **3333**:
 node server.js
 ```
 Abra o navegador Google Chrome ou Microsoft Edge em: **`http://localhost:3333`**
+
+### Configurar e deixar o Arduino marcando sozinho (painel "⚙️ Configuração do Arduino")
+
+1. Clique em **`🔌 Conectar Arduino Due`**. O painel mostra o que já está salvo no Arduino.
+2. **Distância de fundo:** com a pista vazia, clique em **`🎯 Capturar fundo agora`** ou digite os valores de **Fundo Sensor 1** e **Fundo Sensor 2**.
+3. Confira a **Distância entre sensores (Δs)**, a tolerância, o filtro e o limite do alarme.
+4. Escolha:
+   - **`💾 Salvar no Arduino`** – grava tudo na memória do Arduino;
+   - **`📷 Salvar e iniciar: só dados para a câmera`** – grava tudo e liga o modo só câmera. O Arduino passa a enviar **apenas** `V+XXX.0` e, toda vez que for ligado, já começa a marcar nesse modo, sem precisar do computador.
+5. Para voltar ao modo normal: conecte de novo e clique em **`↩️ Desligar modo câmera`**.
+
+> Ao conectar, o painel tira o Arduino do modo câmera só enquanto você configura (`c0`, que não é gravado). Se desconectar sem salvar, ao religar ele volta ao que estava salvo.
 
 ### Operando com o Arduino Due:
 1. No topo da página, no painel azul **Arduino Due &bull; Alta Precisão Hardware**, clique em **`🔌 Conectar Arduino Due`**.
@@ -98,4 +114,11 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 | `f<n>` | Ajusta o filtro anti-ruído em número de amostras consecutivas | `f3` |
 | `w` | Envia rajada para acordar e colocar os sensores no modo contínuo de alta taxa | `w` |
 | `z` | Zera o contador de passagens | `z` |
+| `ga<m>` / `gb<m>` / `g<m>` | Define a distância de fundo do Sensor 1 / Sensor 2 / dos dois | `ga4.20` |
+| `l<km/h>` | Limite de velocidade para o alarme | `l60` |
+| `s` | Salva a configuração na memória flash do Arduino | `s` |
+| `cs` | Salva e liga o modo só câmera (já começa assim ao religar) | `cs` |
+| `c` / `c0` | Liga / desliga o modo só câmera até o próximo religamento | `c0` |
+| `k` | Mostra a configuração atual em JSON (`CONFIG_ALL`) | `k` |
+| `x` | Apaga a configuração salva (volta ao padrão ao religar) | `x` |
 | `?` | Exibe o menu de ajuda com todos os comandos | `?` |
