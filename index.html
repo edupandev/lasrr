@@ -500,6 +500,61 @@
     </div>
   </div>
 
+  <!-- CONFIGURAÇÃO DO ARDUINO (SALVA NA MEMÓRIA DO DUE) -->
+  <div id="cfgPanel" style="background: #0d1117; border: 2px solid #388bfd; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+      <div>
+        <div style="font-size: 1.05rem; font-weight: 800; color: #58a6ff;">⚙️ Configuração do Arduino</div>
+        <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+          1) Conecte o Due &nbsp;2) Ajuste o fundo e a distância &nbsp;3) Salve. Tudo fica gravado no Arduino e vale mesmo depois de desligar.
+        </div>
+      </div>
+      <span id="cfgStatus" style="font-size: 0.8rem; font-weight: 700; color: #8b949e;">Arduino não conectado</span>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; font-size: 0.84rem;">
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span style="color: var(--sensor-a-color); font-weight: 700;">Fundo Sensor 1</span>
+        <span><input type="number" id="cfgBgA" step="0.01" min="0.1" value="4.00" style="width: 90px;"> m</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span style="color: var(--sensor-b-color); font-weight: 700;">Fundo Sensor 2</span>
+        <span><input type="number" id="cfgBgB" step="0.01" min="0.1" value="4.00" style="width: 90px;"> m</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span>Distância entre sensores (Δs)</span>
+        <span><input type="number" id="cfgTrap" step="0.001" min="0.001" value="0.500" style="width: 90px;"> m</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span>Tolerância do corte</span>
+        <span><input type="number" id="cfgTol" step="0.05" min="0.05" max="5" value="0.50" style="width: 90px;"> m</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span>Filtro anti-ruído</span>
+        <span><input type="number" id="cfgFilter" min="1" max="10" value="3" style="width: 90px;"> amostras</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <span>Limite do alarme</span>
+        <span><input type="number" id="cfgMaxSpeed" step="5" min="1" value="60" style="width: 90px;"> km/h</span>
+      </label>
+    </div>
+
+    <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center;">
+      <button id="btnCfgCapture" style="border-color: #388bfd;" title="Lê as distâncias atuais dos dois sensores e usa como fundo (comando 'b')">
+        🎯 Capturar fundo agora
+      </button>
+      <button id="btnCfgSave" style="border-color: #3fb950;" title="Envia os valores acima e grava na memória do Arduino (comando 's')">
+        💾 Salvar no Arduino
+      </button>
+      <button id="btnCfgCamera" style="background: #238636; border-color: #2ea043; color: #fff; font-weight: 800; padding: 10px 18px; font-size: 0.95rem; box-shadow: 0 0 12px rgba(35, 134, 54, 0.4);" title="Grava tudo e liga o modo só câmera: o Arduino passa a enviar apenas V+XXX.0 e já começa assim ao ser religado (comando 'cs')">
+        📷 Salvar e iniciar: só dados para a câmera
+      </button>
+      <button id="btnCfgCameraOff" style="margin-left: auto; border-color: #ff7b72; font-size: 0.78rem;" title="Desliga o modo só câmera e grava assim (comandos 'c0' + 's')">
+        ↩️ Desligar modo câmera
+      </button>
+    </div>
+  </div>
+
   <!-- TOOLBAR LEGADA: SENSORES DIRETOS NO PC (2 PORTAS USB) -->
   <div id="legacyToolbar" style="display: none; background: #161b22; border: 1px dashed #30363d; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; align-items: center;">
     <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); width: 100%; margin-bottom: 4px;">
@@ -957,14 +1012,14 @@
         textEncoder.readable.pipeTo(portDue.writable).catch(() => {});
         writerDue = textEncoder.writable.getWriter();
 
-        setTimeout(() => {
-          const trapD = parseFloat(trapDistanceInput.value) || 0.50;
-          sendDueCommand('d' + trapD.toFixed(3));
-          const tol = parseFloat(tolAInput.value) || 0.50;
-          sendDueCommand('t' + tol.toFixed(2));
-          const filter = parseInt(filterInput ? filterInput.value : 3) || 3;
-          sendDueCommand('f' + filter);
-        }, 600);
+        // Abrir a porta reinicia o Due. Depois que ele sobe, sai do modo só câmera apenas enquanto
+        // configura (c0 não é gravado: ao religar, volta ao que estiver salvo) e lê a configuração salva.
+        setCfgStatus('Conectado. Lendo a configuração salva no Arduino...', '#e3b341');
+        setTimeout(async () => {
+          await sendDueCommand('c0');
+          await sleepMs(150);
+          await sendDueCommand('k');
+        }, 1800);
 
         readDueLoop();
       } catch (err) {
@@ -990,6 +1045,7 @@
         portDue = null;
       }
       updateDueBadge(false);
+      setCfgStatus('Arduino não conectado', '#8b949e');
       logTerm('DUE', 'Arduino Due desconectado.');
     }
 
@@ -1025,6 +1081,17 @@
 
     function handleDueLine(rawLine) {
       if (!rawLine) return;
+
+      // Modo só câmera: o Arduino envia apenas "V+075.0"
+      const cam = rawLine.match(/^V\+(\d{1,3})\.(\d)$/);
+      if (cam) {
+        const kmh = parseFloat(cam[1] + '.' + cam[2]);
+        speedNum.innerText = kmh.toFixed(0);
+        speedMs.innerText = (kmh / 3.6).toFixed(2);
+        directionBadge.innerText = '📷 Modo câmera';
+        logTerm('CAMERA', rawLine);
+        return;
+      }
 
       if (!rawLine.startsWith('{"type":"TELEMETRY"')) {
         logTerm('DUE', rawLine);
@@ -1112,14 +1179,102 @@
         sendTelemetry('PASS_DUE', data);
       }
       else if (data.type === 'BG_UPDATE') {
-        if (typeof data.bgA === 'number') bgAInput.value = data.bgA.toFixed(2);
-        if (typeof data.bgB === 'number') bgBInput.value = data.bgB.toFixed(2);
+        if (typeof data.bgA === 'number') { bgAInput.value = data.bgA.toFixed(2); if (cfgBgA) cfgBgA.value = data.bgA.toFixed(2); }
+        if (typeof data.bgB === 'number') { bgBInput.value = data.bgB.toFixed(2); if (cfgBgB) cfgBgB.value = data.bgB.toFixed(2); }
         updateCutoffs();
       }
       else if (data.type === 'CONFIG') {
         if (typeof data.trapDist === 'number') trapDistanceInput.value = data.trapDist.toFixed(3);
       }
+      else if (data.type === 'CONFIG_ALL') {
+        applyConfigToFields(data);
+        setCfgStatus(data.saved
+          ? (data.cameraOnly ? '💾 Configuração salva no Arduino · modo câmera ao ligar: LIGADO' : '💾 Configuração salva no Arduino · modo câmera ao ligar: desligado')
+          : '⚠️ Nada salvo no Arduino ainda (valores padrão)', data.saved ? '#3fb950' : '#e3b341');
+      }
+      else if (data.type === 'SAVED') {
+        if (data.ok === false) {
+          setCfgStatus('❌ Erro ao gravar na memória do Arduino', '#ff7b72');
+        } else if (data.cameraOnly) {
+          setCfgStatus('📷 Salvo. Modo câmera ATIVO: o Arduino já está marcando e envia só V+XXX.0. Pode desconectar o computador.', '#3fb950');
+          playBeep(990, 0.15);
+        } else {
+          setCfgStatus('💾 Configuração salva no Arduino', '#3fb950');
+        }
+      }
     }
+
+    // --- PAINEL DE CONFIGURAÇÃO DO ARDUINO ---
+    const cfgBgA = document.getElementById('cfgBgA');
+    const cfgBgB = document.getElementById('cfgBgB');
+    const cfgTrap = document.getElementById('cfgTrap');
+    const cfgTol = document.getElementById('cfgTol');
+    const cfgFilter = document.getElementById('cfgFilter');
+    const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
+    const cfgStatus = document.getElementById('cfgStatus');
+
+    function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    function setCfgStatus(text, color) {
+      if (!cfgStatus) return;
+      cfgStatus.innerText = text;
+      cfgStatus.style.color = color || '#8b949e';
+    }
+
+    function applyConfigToFields(d) {
+      if (typeof d.bgA === 'number') { cfgBgA.value = d.bgA.toFixed(2); if (bgAInput) bgAInput.value = d.bgA.toFixed(2); }
+      if (typeof d.bgB === 'number') { cfgBgB.value = d.bgB.toFixed(2); if (bgBInput) bgBInput.value = d.bgB.toFixed(2); }
+      if (typeof d.trapDist === 'number') { cfgTrap.value = d.trapDist.toFixed(3); trapDistanceInput.value = d.trapDist.toFixed(3); }
+      if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
+      if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
+      if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
+      updateCutoffs();
+    }
+
+    // Envia os valores do painel para o Arduino (sem gravar)
+    async function sendConfigFields() {
+      const bgA = parseFloat(cfgBgA.value), bgB = parseFloat(cfgBgB.value);
+      const trap = parseFloat(cfgTrap.value), tol = parseFloat(cfgTol.value);
+      const filt = parseInt(cfgFilter.value, 10), maxS = parseFloat(cfgMaxSpeed.value);
+      if (!(bgA > 0.1) || !(bgB > 0.1)) { alert('Informe a distância de fundo dos dois sensores (ou use "Capturar fundo agora").'); return false; }
+      if (!(trap > 0)) { alert('Informe a distância entre os sensores (Δs).'); return false; }
+      const cmds = ['d' + trap.toFixed(3), 'ga' + bgA.toFixed(3), 'gb' + bgB.toFixed(3)];
+      if (tol >= 0.05 && tol <= 5) cmds.push('t' + tol.toFixed(2));
+      if (filt >= 1 && filt <= 10) cmds.push('f' + filt);
+      if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
+      for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
+      applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
+      return true;
+    }
+
+    function requireDue() {
+      if (!writerDue) { alert('Conecte o Arduino Due primeiro (botão "Conectar Arduino Due").'); return false; }
+      return true;
+    }
+
+    document.getElementById('btnCfgCapture').addEventListener('click', async () => {
+      if (!requireDue()) return;
+      await sendDueCommand('b');
+      setCfgStatus('🎯 Fundo capturado (ainda não salvo): confira os valores e salve.', '#e3b341');
+    });
+    document.getElementById('btnCfgSave').addEventListener('click', async () => {
+      if (!requireDue()) return;
+      if (!(await sendConfigFields())) return;
+      await sendDueCommand('s');
+    });
+    document.getElementById('btnCfgCamera').addEventListener('click', async () => {
+      if (!requireDue()) return;
+      if (!confirm('Gravar a configuração no Arduino e ligar o modo só câmera?\n\nO Arduino passa a enviar apenas V+XXX.0 e já começa assim toda vez que for ligado.')) return;
+      if (!(await sendConfigFields())) return;
+      await sendDueCommand('cs');
+    });
+    document.getElementById('btnCfgCameraOff').addEventListener('click', async () => {
+      if (!requireDue()) return;
+      await sendDueCommand('c0');
+      await sleepMs(150);
+      await sendDueCommand('s');
+    });
+
 
     if (btnConnectDue) btnConnectDue.addEventListener('click', connectDue);
     if (btnDueCaptureBg) btnDueCaptureBg.addEventListener('click', () => sendDueCommand('b'));
