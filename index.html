@@ -533,6 +533,10 @@
         <span>Filtro anti-ruído</span>
         <span><input type="number" id="cfgFilter" min="1" max="10" value="3" style="width: 90px;"> amostras</span>
       </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Tempo entre a passagem e o envio de V+XXX.0 para a câmera fazer a foto">
+        <span>Atraso da foto (câmera)</span>
+        <span><input type="number" id="cfgCamDelay" step="50" min="0" max="10000" value="900" style="width: 90px;"> ms</span>
+      </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Limite do alarme</span>
         <span><input type="number" id="cfgMaxSpeed" step="5" min="1" value="60" style="width: 90px;"> km/h</span>
@@ -1186,6 +1190,7 @@
       }
       else if (data.type === 'CONFIG') {
         if (typeof data.trapDist === 'number') trapDistanceInput.value = data.trapDist.toFixed(3);
+        if (typeof data.cameraDelayMs === 'number' && cfgCamDelay) cfgCamDelay.value = data.cameraDelayMs;
       }
       else if (data.type === 'CONFIG_ALL') {
         const firstAfterConnect = initialSyncPending;
@@ -1231,6 +1236,7 @@
     const cfgTol = document.getElementById('cfgTol');
     const cfgFilter = document.getElementById('cfgFilter');
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
+    const cfgCamDelay = document.getElementById('cfgCamDelay');
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -1249,6 +1255,7 @@
       if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
+      if (typeof d.cameraDelayMs === 'number') cfgCamDelay.value = d.cameraDelayMs;
       updateCutoffs();
     }
 
@@ -1263,6 +1270,8 @@
       if (tol >= 0.05 && tol <= 5) cmds.push('t' + tol.toFixed(2));
       if (filt >= 1 && filt <= 10) cmds.push('f' + filt);
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
+      const camDelay = parseInt(cfgCamDelay.value, 10);
+      if (camDelay >= 0 && camDelay <= 10000) cmds.push('y' + camDelay);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
       applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
       return true;

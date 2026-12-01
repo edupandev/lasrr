@@ -93,11 +93,13 @@ float bgDistA = 4.00f;                // Distância da parede de fundo do Sensor
 float tolA = 0.50f;                   // Tolerância de corte do Sensor 1
 float bgDistB = 4.00f;                // Distância da parede de fundo do Sensor 2 (metros)
 float tolB = 0.50f;                   // Tolerância de corte do Sensor 2
+uint16_t cameraDelayMs = 900;         // Atraso para enviar V+XXX.0 à câmera depois da passagem (ms)
 uint8_t filterSamplesRequired = 3;    // Amostras consecutivas para confirmação anti-ruído (~6ms)
 const unsigned long timeoutMicros = 5000000UL; // 5 segundos de timeout para passagem incompleta
 
 // --- CONFIGURAÇÃO PERSISTENTE (FLASH) ---
-const uint32_t CFG_MAGIC = 0x4C415331UL;  // "LAS1"
+const uint32_t CFG_MAGIC_V1 = 0x4C415331UL;  // "LAS1" (sem atraso da câmera)
+const uint32_t CFG_MAGIC = 0x4C415332UL;     // "LAS2"
 const uint32_t CFG_ADDR  = 0;             // endereço dentro da área reservada da DueFlashStorage
 
 struct SavedConfig {
@@ -110,7 +112,7 @@ struct SavedConfig {
   float tolB;
   uint8_t filterSamplesRequired;
   uint8_t cameraOnly;
-  uint8_t reserved[2];
+  uint16_t cameraDelayMs;   // atraso do envio V+XXX.0 para a câmera (ms); era "reserved" na versão LAS1
   uint32_t checksum;
 };
 
@@ -124,7 +126,9 @@ uint32_t configChecksum(const SavedConfig &c) {
 bool loadConfig() {
   SavedConfig c;
   memcpy(&c, flashStore.readAddress(CFG_ADDR), sizeof(c));
-  if (c.magic != CFG_MAGIC || c.checksum != configChecksum(c)) return false;
+  if ((c.magic != CFG_MAGIC && c.magic != CFG_MAGIC_V1) || c.checksum != configChecksum(c)) return false;
+  // Configuração salva antes do atraso existir: mantém o padrão do atraso.
+  if (c.magic == CFG_MAGIC && c.cameraDelayMs <= 10000) cameraDelayMs = c.cameraDelayMs;
   trapDistanceMeters = c.trapDistanceMeters;
   maxSpeedLimitKmH = c.maxSpeedLimitKmH;
   bgDistA = c.bgDistA;
@@ -148,6 +152,7 @@ bool saveConfig() {
   c.tolB = tolB;
   c.filterSamplesRequired = filterSamplesRequired;
   c.cameraOnly = cameraOnly ? 1 : 0;
+  c.cameraDelayMs = cameraDelayMs;
   c.checksum = configChecksum(c);
   return flashStore.write(CFG_ADDR, (byte *)&c, sizeof(c));
 }
@@ -168,6 +173,7 @@ void printConfigJson(Print &out, bool saved) {
   out.print(F(",\"tolB\":")); out.print(tolB, 2);
   out.print(F(",\"filterSamples\":")); out.print(filterSamplesRequired);
   out.print(F(",\"cameraOnly\":")); out.print(cameraOnly ? F("true") : F("false"));
+  out.print(F(",\"cameraDelayMs\":")); out.print(cameraDelayMs);
   out.print(F(",\"saved\":")); out.print(saved ? F("true") : F("false"));
   out.println(F("}"));
 }
@@ -272,6 +278,28 @@ void powerCycleSensors() {
 // Modo debug: quando true, prefixa a mensagem da câmera com "CAMERA -> "
 bool debug = false;
 
+// Envios agendados para a câmera: a velocidade sai cameraDelayMs depois da passagem, sem travar o
+// loop (com delay() o Arduino pararia de ler os sensores e perderia o carro seguinte).
+struct PendingCameraSend { bool used; unsigned long dueMillis; int velocidade; };
+PendingCameraSend pendingSends[6];
+
+void enviaVelocidade(int velocidade);
+
+void agendaVelocidade(int velocidade) {
+  if (cameraDelayMs == 0) { enviaVelocidade(velocidade); return; }
+  for (auto &p : pendingSends) {
+    if (!p.used) { p.used = true; p.dueMillis = millis() + cameraDelayMs; p.velocidade = velocidade; return; }
+  }
+  enviaVelocidade(velocidade);  // fila cheia (muitas passagens seguidas): envia na hora
+}
+
+void processaEnviosAgendados() {
+  unsigned long now = millis();
+  for (auto &p : pendingSends) {
+    if (p.used && (long)(now - p.dueMillis) >= 0) { p.used = false; enviaVelocidade(p.velocidade); }
+  }
+}
+
 // Envia a velocidade pela Porta de Programação no formato "V+075.0\r\n"
 void enviaVelocidade(int velocidade) {
   char mensagem[12];
@@ -361,7 +389,7 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   // 3. Saída da velocidade no formato da câmera (V+XXX.0) na porta de programação
   int velocidadeInt = (int)(speed_km_h + 0.5f);
   if (velocidadeInt > 999) velocidadeInt = 999;
-  enviaVelocidade(velocidadeInt);
+  agendaVelocidade(velocidadeInt);
 
   if (overspeed) {
     delay(120);
@@ -632,6 +660,15 @@ void processSerialCommands() {
         OUT.print(F(",\"tolB\":")); OUT.print(tolB, 2); OUT.println(F("}"));
       }
     }
+    // Atraso do envio para a câmera (y<ms>, ex: y900; y0 = envia na hora)
+    else if (cmd.startsWith("y") || cmd.startsWith("Y")) {
+      long v = cmd.substring(1).toInt();
+      if (v >= 0 && v <= 10000) {
+        cameraDelayMs = (uint16_t)v;
+        OUT.print(F("[DUE] Atraso para a câmera: ")); OUT.print(cameraDelayMs); OUT.println(F(" ms"));
+        OUT.print(F("{\"type\":\"CONFIG\",\"cameraDelayMs\":")); OUT.print(cameraDelayMs); OUT.println(F("}"));
+      }
+    }
     // Limite de velocidade para o alarme (l<km/h>)
     else if (cmd.startsWith("l") || cmd.startsWith("L")) {
       float v = cmd.substring(1).toFloat();
@@ -652,6 +689,7 @@ void processSerialCommands() {
       OUT.println(F("  z        -> Zera o contador de passagens"));
       OUT.println(F("  ga<m> / gb<m> / g<m> -> Fundo do Sensor 1 / 2 / ambos (ex: ga4.20)"));
       OUT.println(F("  l<km/h>  -> Limite do alarme (ex: l60)"));
+      OUT.println(F("  y<ms>    -> Atraso do envio V+XXX.0 para a câmera (ex: y900; y0 = na hora)"));
       OUT.println(F("  s        -> Salva a configuração na memória do Arduino"));
       OUT.println(F("  cs       -> Salva e liga o modo só câmera (já começa assim ao religar)"));
       OUT.println(F("  c / c0   -> Liga / desliga o modo só câmera até o próximo religamento"));
@@ -722,6 +760,7 @@ void loop() {
     if (Serial3.available()) parseSensorByte((uint8_t)Serial3.read(), bufB, idxB, 'B');
   }
   txq.pump();
+  processaEnviosAgendados();
 
   // Rearme: depois de uma passagem, volta a medir só com os dois feixes livres por 150 ms.
   if (trapState == REARM) {
