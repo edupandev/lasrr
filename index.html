@@ -1015,6 +1015,7 @@
         // Abrir a porta reinicia o Due. Depois que ele sobe, sai do modo só câmera apenas enquanto
         // configura (c0 não é gravado: ao religar, volta ao que estiver salvo) e lê a configuração salva.
         setCfgStatus('Conectado. Lendo a configuração salva no Arduino...', '#e3b341');
+        initialSyncPending = true;
         setTimeout(async () => {
           await sendDueCommand('c0');
           await sleepMs(150);
@@ -1187,6 +1188,25 @@
         if (typeof data.trapDist === 'number') trapDistanceInput.value = data.trapDist.toFixed(3);
       }
       else if (data.type === 'CONFIG_ALL') {
+        const firstAfterConnect = initialSyncPending;
+        initialSyncPending = false;
+        if (firstAfterConnect && !data.saved) {
+          // Nada salvo no Arduino: faz como a versão antiga e manda os valores da página
+          // (inclusive o Δs ajustado pela calibração), em vez de trocá-los pelos padrões do Arduino.
+          const trapD = parseFloat(trapDistanceInput.value) || 0.50;
+          const tol = parseFloat(tolAInput.value) || 0.50;
+          const filter = parseInt(filterInput ? filterInput.value : 3) || 3;
+          (async () => {
+            await sendDueCommand('d' + trapD.toFixed(3)); await sleepMs(120);
+            await sendDueCommand('t' + tol.toFixed(2)); await sleepMs(120);
+            await sendDueCommand('f' + filter);
+          })();
+          cfgTrap.value = trapD.toFixed(3); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
+          if (typeof data.bgA === 'number') { cfgBgA.value = data.bgA.toFixed(2); }
+          if (typeof data.bgB === 'number') { cfgBgB.value = data.bgB.toFixed(2); }
+          setCfgStatus('⚠️ Nada salvo no Arduino: usando os valores da página. Capture o fundo e salve.', '#e3b341');
+          return;
+        }
         applyConfigToFields(data);
         setCfgStatus(data.saved
           ? (data.cameraOnly ? '💾 Configuração salva no Arduino · modo câmera ao ligar: LIGADO' : '💾 Configuração salva no Arduino · modo câmera ao ligar: desligado')
@@ -1214,6 +1234,7 @@
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
+    let initialSyncPending = false;
 
     function setCfgStatus(text, color) {
       if (!cfgStatus) return;
@@ -1788,6 +1809,7 @@
       btnApplyCalib.addEventListener('click', () => {
         if (suggestedTrapDistGlobal && suggestedTrapDistGlobal > 0.001) {
           trapDistanceInput.value = suggestedTrapDistGlobal;
+          if (cfgTrap) cfgTrap.value = suggestedTrapDistGlobal;
           if (writerDue) {
             sendDueCommand('d' + suggestedTrapDistGlobal);
           }
