@@ -48,6 +48,16 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 
 ---
 
+## Montagem com os lasers no alto e inclinados
+
+Com os sensores no alto (ex.: 4 m) apontando para o chão em ângulo, o carro corta cada feixe **acima do chão** (capô, para-brisa), não onde o laser bate no asfalto. Para a medição dar igual nos dois sentidos:
+
+1. **Os dois feixes precisam ficar paralelos:** mesma altura, mesmo ângulo e inclinados para o **mesmo lado**. Se um feixe estiver inclinado diferente do outro, a distância entre eles na altura do carro muda conforme o sentido e um dos sentidos mede errado.
+2. **Meça Δs na altura do carro** (uns 0,8–1 m do chão), na direção da pista, e não no ponto do chão. Com feixes paralelos as duas medidas dão o mesmo valor; se derem diferente, os feixes não estão paralelos.
+3. A **distância de fundo** é a distância até o chão ao longo do feixe (use `🎯 Capturar fundo agora` com a pista vazia).
+
+---
+
 ## 3. Como Gravar o Programa no Arduino Due
 
 1. Abra a **Arduino IDE**.

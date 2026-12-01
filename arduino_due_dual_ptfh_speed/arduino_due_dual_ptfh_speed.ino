@@ -56,7 +56,28 @@ class NullPrint : public Print {
   size_t write(const uint8_t *, size_t n) { return n; }
 };
 NullPrint nullOut;
-#define OUT (*(cameraOnly ? (Print*)&nullOut : (Print*)&Serial))
+
+// Fila de saída sem bloqueio: o buffer de transmissão da serial do Due tem só 128 bytes e, cheio,
+// o print trava o loop por vários milissegundos. Isso atrasava a leitura do segundo feixe e
+// distorcia o tempo medido. Os textos vão para esta fila e saem aos poucos (txq.pump()).
+class TxQueue : public Print {
+ public:
+  static const uint16_t N = 2048;
+  uint8_t buf[N];
+  uint16_t head = 0, tail = 0;
+  size_t write(uint8_t c) {
+    uint16_t n = (uint16_t)((head + 1) % N);
+    if (n == tail) return 0;          // fila cheia: descarta em vez de travar a medição
+    buf[head] = c; head = n; return 1;
+  }
+  void pump() {
+    int room = Serial.availableForWrite();
+    while (room-- > 0 && tail != head) { Serial.write(buf[tail]); tail = (uint16_t)((tail + 1) % N); }
+  }
+  void drain() { while (tail != head) pump(); Serial.flush(); }
+};
+TxQueue txq;
+#define OUT (*(cameraOnly ? (Print*)&nullOut : (Print*)&txq))
 
 
 // Definição de Pinos conforme seu circuito
@@ -169,7 +190,10 @@ float rateA_Hz = 0.0f;
 float rateB_Hz = 0.0f;
 
 // Máquina de Estados do Velocímetro de Barreira Dupla
-enum TrapState { IDLE, WAITING_B, WAITING_A };
+// REARM: depois de uma passagem (ou timeout), só volta a medir quando os DOIS feixes ficam livres.
+enum TrapState { IDLE, WAITING_B, WAITING_A, REARM };
+unsigned long bothClearSinceMicros = 0;
+const unsigned long REARM_CLEAR_MICROS = 150000UL; // 150 ms com os dois feixes livres
 TrapState trapState = IDLE;
 
 unsigned long triggerMicrosA = 0;
@@ -253,10 +277,11 @@ void enviaVelocidade(int velocidade) {
   char mensagem[12];
   sprintf(mensagem, "V+%03d.0\r\n", velocidade);
 
+  Print &dst = cameraOnly ? (Print &)Serial : (Print &)txq;
   if (debug) {
-    Serial.print("CAMERA -> ");
+    dst.print("CAMERA -> ");
   }
-  Serial.print(mensagem);
+  dst.print(mensagem);
 }
 
 // Finaliza o cálculo de velocidade quando o segundo feixe é acionado
@@ -345,48 +370,39 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   }
 }
 
-// Disparo instantâneo do feixe
+// Disparo instantâneo do feixe (borda livre -> cortado, com o horário do 1º pacote do corte)
 void onSensorTriggered(char sensor, unsigned long instantMicros) {
-  // Cooldown de 350ms para evitar falsos múltiplos disparos pela lataria/reboque
-  if (micros() - lastPassMicros < 350000UL) return;
-
   digitalWrite(PIN_LED_ONBOARD, HIGH);
 
   if (trapState == IDLE) {
+    // Só começa se o outro feixe estiver livre: os dois cortados ao mesmo tempo não dizem o sentido.
+    bool otherBlocked = (sensor == 'A') ? isBlockedB : isBlockedA;
+    if (otherBlocked) return;
     if (sensor == 'A') {
       trapState = WAITING_B;
       triggerMicrosA = instantMicros;
-      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"A\",\"micros\":"));
-      OUT.print(instantMicros);
-      OUT.println(F("}"));
-      OUT.println(F("[Feixe 1 - Sensor 1] 🚨 Cortado! Cronômetro em hardware iniciado..."));
     } else {
       trapState = WAITING_A;
       triggerMicrosB = instantMicros;
-      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"B\",\"micros\":"));
-      OUT.print(instantMicros);
-      OUT.println(F("}"));
-      OUT.println(F("[Feixe 2 - Sensor 2] 🚨 Cortado! Cronômetro em hardware iniciado..."));
     }
+    // Aviso curto pela fila (não trava): nada pode atrasar a leitura do segundo feixe.
+    OUT.println(sensor == 'A' ? F("{\"type\":\"TRIGGER\",\"sensor\":\"A\"}") : F("{\"type\":\"TRIGGER\",\"sensor\":\"B\"}"));
   } else if (trapState == WAITING_B && sensor == 'B') {
     unsigned long deltaMicros = instantMicros - triggerMicrosA;
+    trapState = REARM;
+    bothClearSinceMicros = 0;
     if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
     }
-    trapState = IDLE;
-    isBlockedA = false;
-    isBlockedB = false;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && sensor == 'A') {
     unsigned long deltaMicros = instantMicros - triggerMicrosB;
+    trapState = REARM;
+    bothClearSinceMicros = 0;
     if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
     }
-    trapState = IDLE;
-    isBlockedA = false;
-    isBlockedB = false;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
   }
+  // Demais casos (feixe que já começou cortando de novo, REARM...) são ignorados.
 }
 
 void onSensorCleared(char sensor, unsigned long instantMicros) {
@@ -398,10 +414,10 @@ void onSensorCleared(char sensor, unsigned long instantMicros) {
   }
 }
 
-// Parser de stream binário dos sensores LiDAR
-void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName) {
-  while (port.available()) {
-    uint8_t b = port.read();
+// Parser de stream binário dos sensores LiDAR (um byte por chamada; o loop lê os dois sensores
+// intercalados, senão os pacotes do Sensor 2 esperavam o Sensor 1 esvaziar e ganhavam horário atrasado)
+void parseSensorByte(uint8_t b, uint8_t *buf, uint8_t &idx, char sensorName) {
+  {
     if (idx < BUF_SIZE) buf[idx++] = b;
     else {
       memmove(buf, buf + 1, BUF_SIZE - 1);
@@ -449,7 +465,7 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           if (blocked) {
             // Guarda o timestamp exato do 1º pacote do corte
             if (countBlocked == 0) pendingMicros = micros();
-            countBlocked++;
+            if (countBlocked < 255) countBlocked++;
 
             if (countBlocked >= filterSamplesRequired && !isBlocked) {
               isBlocked = true;
@@ -570,7 +586,7 @@ void processSerialCommands() {
       OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
       OUT.println(ok ? F("[DUE] 💾 Configuração salva. Modo só câmera LIGADO: já está marcando (envia apenas V+XXX.0).")
                      : F("[DUE] ERRO ao gravar a flash. Modo só câmera ligado só até desligar."));
-      Serial.flush();
+      txq.drain();
       cameraOnly = true;
     }
     // Modo só câmera temporário (c = liga, c0 = desliga até o próximo religamento)
@@ -579,8 +595,8 @@ void processSerialCommands() {
     }
     else if (cmd.equalsIgnoreCase("c0")) {
       cameraOnly = false;
-      Serial.println(F("[DUE] Modo só câmera DESLIGADO (temporário: para ficar assim ao religar, envie 's')."));
-      printConfigJson(Serial, configLoadedFromFlash);
+      OUT.println(F("[DUE] Modo só câmera DESLIGADO (temporário: para ficar assim ao religar, envie 's')."));
+      printConfigJson(OUT, configLoadedFromFlash);
     }
     // Salvar a configuração atual na flash (s)
     else if (cmd.equalsIgnoreCase("s")) {
@@ -699,11 +715,26 @@ void setup() {
 }
 
 void loop() {
-  // 1. Processa stream de dados do Sensor 1 (Serial2 - RX2=Pino 17 / TX2=Pino 16)
-  parseSensorStream(Serial2, bufA, idxA, 'A');
+  // 1 e 2. Lê os dois sensores INTERCALADOS, byte a byte (Sensor 1 = Serial2, Sensor 2 = Serial3),
+  // para os dois terem o mesmo atraso e o tempo medido ser igual nos dois sentidos.
+  while (Serial2.available() || Serial3.available()) {
+    if (Serial2.available()) parseSensorByte((uint8_t)Serial2.read(), bufA, idxA, 'A');
+    if (Serial3.available()) parseSensorByte((uint8_t)Serial3.read(), bufB, idxB, 'B');
+  }
+  txq.pump();
 
-  // 2. Processa stream de dados do Sensor 2 (Serial3 - RX3=Pino 15 / TX3=Pino 14)
-  parseSensorStream(Serial3, bufB, idxB, 'B');
+  // Rearme: depois de uma passagem, volta a medir só com os dois feixes livres por 150 ms.
+  if (trapState == REARM) {
+    if (!isBlockedA && !isBlockedB) {
+      if (bothClearSinceMicros == 0) bothClearSinceMicros = micros() | 1UL;
+      else if (micros() - bothClearSinceMicros > REARM_CLEAR_MICROS) {
+        trapState = IDLE;
+        digitalWrite(PIN_LED_ONBOARD, LOW);
+      }
+    } else {
+      bothClearSinceMicros = 0;
+    }
+  }
 
   // 3. Processa comandos recebidos do computador pela Porta de Programação
   processSerialCommands();
@@ -712,12 +743,14 @@ void loop() {
   if (trapState == WAITING_B && (micros() - triggerMicrosA > timeoutMicros)) {
     OUT.println(F("[Timeout] Objeto cortou Feixe 1 mas não atingiu Feixe 2. Passagem cancelada."));
     OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
-    trapState = IDLE;
+    trapState = REARM;
+    bothClearSinceMicros = 0;
     digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && (micros() - triggerMicrosB > timeoutMicros)) {
     OUT.println(F("[Timeout] Objeto cortou Feixe 2 mas não atingiu Feixe 1. Passagem cancelada."));
     OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
-    trapState = IDLE;
+    trapState = REARM;
+    bothClearSinceMicros = 0;
     digitalWrite(PIN_LED_ONBOARD, LOW);
   }
 
@@ -752,7 +785,7 @@ void loop() {
     OUT.print(F(",\"rateB\":"));
     OUT.print((int)rateB_Hz);
     OUT.print(F(",\"trapState\":\""));
-    OUT.print((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
+    OUT.print((trapState == IDLE) ? F("IDLE") : (trapState == WAITING_B) ? F("WAIT_B") : (trapState == WAITING_A) ? F("WAIT_A") : F("REARM"));
     OUT.println(F("\"}"));
   }
 }
