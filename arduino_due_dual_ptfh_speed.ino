@@ -285,10 +285,13 @@ PendingCameraSend pendingSends[6];
 
 void enviaVelocidade(int velocidade);
 
-void agendaVelocidade(int velocidade) {
-  if (cameraDelayMs == 0) { enviaVelocidade(velocidade); return; }
+// passMillis: instante da passagem (corte do 2º feixe). A foto sai cameraDelayMs depois dele; se a
+// conferência da passagem terminar depois disso, sai na hora.
+void agendaVelocidade(int velocidade, unsigned long passMillis) {
+  unsigned long due = passMillis + cameraDelayMs;
+  if (cameraDelayMs == 0 || (long)(millis() - due) >= 0) { enviaVelocidade(velocidade); return; }
   for (auto &p : pendingSends) {
-    if (!p.used) { p.used = true; p.dueMillis = millis() + cameraDelayMs; p.velocidade = velocidade; return; }
+    if (!p.used) { p.used = true; p.dueMillis = due; p.velocidade = velocidade; return; }
   }
   enviaVelocidade(velocidade);  // fila cheia (muitas passagens seguidas): envia na hora
 }
@@ -313,7 +316,7 @@ void enviaVelocidade(int velocidade) {
 }
 
 // Finaliza o cálculo de velocidade quando o segundo feixe é acionado
-void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *dirDescription) {
+void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *dirDescription, unsigned long passMillis) {
   float deltaSec = (float)deltaMicros / 1000000.0f;
   if (deltaSec <= 0.000001f) return;
 
@@ -389,12 +392,65 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   // 3. Saída da velocidade no formato da câmera (V+XXX.0) na porta de programação
   int velocidadeInt = (int)(speed_km_h + 0.5f);
   if (velocidadeInt > 999) velocidadeInt = 999;
-  agendaVelocidade(velocidadeInt);
+  agendaVelocidade(velocidadeInt, passMillis);
 
   if (overspeed) {
     delay(120);
     digitalWrite(PIN_ALARM, LOW);
     digitalWrite(PIN_LED_ONBOARD, LOW);
+  }
+}
+
+// --- CONFERÊNCIA DA PASSAGEM (contra leituras falsas) ---
+// A velocidade medida pela frente do carro só é aceita depois que os dois feixes liberam e a
+// velocidade medida pela traseira (tempo entre as liberações) confere. Picos de leitura falsa num
+// dos feixes davam passagens de ~100 km/h que não existiam.
+const float VERIFY_MAX_DIFF = 0.35f;              // diferença máxima frente x traseira (35%)
+const unsigned long VERIFY_TIMEOUT_MS = 3000UL;   // carro parado no feixe: aceita só pela frente
+struct PassCandidate {
+  bool pending;
+  char first;                 // 'A' ou 'B': feixe cortado primeiro
+  unsigned long deltaMicros;  // tempo entre os cortes (frente do carro)
+  unsigned long passMillis;   // instante do corte do 2º feixe
+};
+PassCandidate cand = { false, 'A', 0, 0 };
+
+void rejectPass(const __FlashStringHelper *reason, unsigned long deltaMicros) {
+  OUT.print(F("{\"type\":\"REJECT\",\"reason\":\"")); OUT.print(reason);
+  OUT.print(F("\",\"deltaUs\":")); OUT.print(deltaMicros);
+  OUT.print(F(",\"kmh\":")); OUT.print(deltaMicros ? trapDistanceMeters / ((float)deltaMicros / 1000000.0f) * 3.6f : 0.0f, 1);
+  OUT.println(F("}"));
+  OUT.print(F("[DUE] ✗ Passagem descartada: ")); OUT.println(reason);
+}
+
+void acceptCandidate() {
+  cand.pending = false;
+  if (cand.first == 'A') finalizeSpeed(cand.deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)", cand.passMillis);
+  else finalizeSpeed(cand.deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)", cand.passMillis);
+}
+
+// Chamado no loop: decide o candidato quando os dois feixes liberarem (ou no tempo limite).
+void verifyCandidate() {
+  if (!cand.pending) return;
+  if (!isBlockedA && !isBlockedB) {
+    unsigned long clearFirst = (cand.first == 'A') ? clearMicrosA : clearMicrosB;
+    unsigned long clearSecond = (cand.first == 'A') ? clearMicrosB : clearMicrosA;
+    long rearDelta = (long)(clearSecond - clearFirst);
+    if (rearDelta <= 400) {
+      cand.pending = false;
+      rejectPass(F("traseira saiu na ordem errada (leitura falsa)"), cand.deltaMicros);
+      return;
+    }
+    float front = (float)cand.deltaMicros, rear = (float)rearDelta;
+    float diff = fabsf(front - rear) / ((front > rear) ? front : rear);
+    if (diff > VERIFY_MAX_DIFF) {
+      cand.pending = false;
+      rejectPass(F("frente e traseira não conferem (leitura falsa)"), cand.deltaMicros);
+      return;
+    }
+    acceptCandidate();
+  } else if (millis() - cand.passMillis > VERIFY_TIMEOUT_MS) {
+    acceptCandidate();  // carro parado/lento sob o feixe: fica a medida da frente
   }
 }
 
@@ -415,20 +471,22 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
     }
     // Aviso curto pela fila (não trava): nada pode atrasar a leitura do segundo feixe.
     OUT.println(sensor == 'A' ? F("{\"type\":\"TRIGGER\",\"sensor\":\"A\"}") : F("{\"type\":\"TRIGGER\",\"sensor\":\"B\"}"));
-  } else if (trapState == WAITING_B && sensor == 'B') {
-    unsigned long deltaMicros = instantMicros - triggerMicrosA;
+  } else if ((trapState == WAITING_B && sensor == 'B') || (trapState == WAITING_A && sensor == 'A')) {
+    char first = (trapState == WAITING_B) ? 'A' : 'B';
+    unsigned long deltaMicros = instantMicros - ((first == 'A') ? triggerMicrosA : triggerMicrosB);
+    bool firstStillBlocked = (first == 'A') ? isBlockedA : isBlockedB;
     trapState = REARM;
     bothClearSinceMicros = 0;
-    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
+    if (deltaMicros <= 400 || deltaMicros > timeoutMicros) return;
+    // Um carro é bem maior que a distância entre os feixes: o 1º feixe tem que continuar cortado.
+    if (!firstStillBlocked) {
+      rejectPass(F("o 1º feixe já tinha liberado (leitura falsa)"), deltaMicros);
+      return;
     }
-  } else if (trapState == WAITING_A && sensor == 'A') {
-    unsigned long deltaMicros = instantMicros - triggerMicrosB;
-    trapState = REARM;
-    bothClearSinceMicros = 0;
-    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
-    }
+    cand.pending = true;
+    cand.first = first;
+    cand.deltaMicros = deltaMicros;
+    cand.passMillis = millis();
   }
   // Demais casos (feixe que já começou cortando de novo, REARM...) são ignorados.
 }
@@ -760,6 +818,7 @@ void loop() {
     if (Serial3.available()) parseSensorByte((uint8_t)Serial3.read(), bufB, idxB, 'B');
   }
   txq.pump();
+  verifyCandidate();
   processaEnviosAgendados();
 
   // Rearme: depois de uma passagem, volta a medir só com os dois feixes livres por 150 ms.
