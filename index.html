@@ -1183,6 +1183,9 @@
         });
         sendTelemetry('PASS_DUE', data);
       }
+      else if (data.type === 'REJECT') {
+        directionBadge.innerText = `✗ Descartada: ${data.reason || 'leitura falsa'}` + (data.kmh ? ` (${Number(data.kmh).toFixed(0)} km/h)` : '');
+      }
       else if (data.type === 'BG_UPDATE') {
         if (typeof data.bgA === 'number') { bgAInput.value = data.bgA.toFixed(2); if (cfgBgA) cfgBgA.value = data.bgA.toFixed(2); }
         if (typeof data.bgB === 'number') { bgBInput.value = data.bgB.toFixed(2); if (cfgBgB) cfgBgB.value = data.bgB.toFixed(2); }

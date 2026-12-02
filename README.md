@@ -58,6 +58,16 @@ Com os sensores no alto (ex.: 4 m) apontando para o chão em ângulo, o carro co
 
 ---
 
+## Proteção contra passagens falsas
+
+Uma passagem só é aceita se:
+1. o primeiro feixe ainda está cortado quando o segundo corta (um carro é maior que a distância entre os feixes);
+2. depois que os dois feixes liberam, a velocidade medida pela traseira do carro (tempo entre as liberações) confere com a medida pela frente, com no máximo 35% de diferença.
+
+Se não passar, o Arduino envia `{"type":"REJECT",...}` com o motivo e **não manda nada para a câmera**. O tempo da foto continua contado a partir do corte do segundo feixe.
+
+---
+
 ## 3. Como Gravar o Programa no Arduino Due
 
 1. Abra a **Arduino IDE**.
