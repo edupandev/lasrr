@@ -523,7 +523,7 @@
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Distância entre sensores (Δs)</span>
-        <span><input type="number" id="cfgTrap" step="0.001" min="0.001" value="0.500" style="width: 90px;"> m</span>
+        <span><input type="number" id="cfgTrap" step="0.1" min="0.1" value="50.0" style="width: 90px;"> cm</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Tolerância do corte</span>
@@ -661,8 +661,8 @@
         </label>
         <div style="display: flex; align-items: center; gap: 4px;">
           <!-- SEM LIMITE MÍNIMO -->
-          <input type="number" id="trapDistanceInput" step="0.01" min="0.001" value="0.50">
-          <span style="color: var(--text-muted);">m</span>
+          <input type="number" id="trapDistanceInput" step="0.1" min="0.1" value="50.0">
+          <span style="color: var(--text-muted);">cm</span>
         </div>
       </div>
 
@@ -1189,7 +1189,7 @@
         updateCutoffs();
       }
       else if (data.type === 'CONFIG') {
-        if (typeof data.trapDist === 'number') trapDistanceInput.value = data.trapDist.toFixed(3);
+        if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
         if (typeof data.cameraDelayMs === 'number' && cfgCamDelay) cfgCamDelay.value = data.cameraDelayMs;
       }
       else if (data.type === 'CONFIG_ALL') {
@@ -1198,7 +1198,7 @@
         if (firstAfterConnect && !data.saved) {
           // Nada salvo no Arduino: faz como a versão antiga e manda os valores da página
           // (inclusive o Δs ajustado pela calibração), em vez de trocá-los pelos padrões do Arduino.
-          const trapD = parseFloat(trapDistanceInput.value) || 0.50;
+          const trapD = getTrapM();
           const tol = parseFloat(tolAInput.value) || 0.50;
           const filter = parseInt(filterInput ? filterInput.value : 3) || 3;
           (async () => {
@@ -1206,7 +1206,7 @@
             await sendDueCommand('t' + tol.toFixed(2)); await sleepMs(120);
             await sendDueCommand('f' + filter);
           })();
-          cfgTrap.value = trapD.toFixed(3); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
+          setTrapM(trapD); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
           if (typeof data.bgA === 'number') { cfgBgA.value = data.bgA.toFixed(2); }
           if (typeof data.bgB === 'number') { cfgBgB.value = data.bgB.toFixed(2); }
           setCfgStatus('⚠️ Nada salvo no Arduino: usando os valores da página. Capture o fundo e salve.', '#e3b341');
@@ -1240,6 +1240,23 @@
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    // Distância entre sensores: os campos mostram CENTÍMETROS; o cálculo e o Arduino usam METROS.
+    function getTrapM(fallback = 0.50) {
+      const cm = parseFloat(trapDistanceInput.value);
+      return cm > 0 ? cm / 100 : fallback;
+    }
+    // Os dois campos de distância (painel de configuração e armadilha) ficam iguais
+    document.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'cfgTrap') trapDistanceInput.value = e.target.value;
+      else if (e.target && e.target.id === 'trapDistanceInput' && cfgTrap) cfgTrap.value = e.target.value;
+    });
+    function setTrapM(m) {
+      if (!(m > 0)) return;
+      const cm = (m * 100).toFixed(1);
+      trapDistanceInput.value = cm;
+      if (cfgTrap) cfgTrap.value = cm;
+    }
     let initialSyncPending = false;
 
     function setCfgStatus(text, color) {
@@ -1251,7 +1268,7 @@
     function applyConfigToFields(d) {
       if (typeof d.bgA === 'number') { cfgBgA.value = d.bgA.toFixed(2); if (bgAInput) bgAInput.value = d.bgA.toFixed(2); }
       if (typeof d.bgB === 'number') { cfgBgB.value = d.bgB.toFixed(2); if (bgBInput) bgBInput.value = d.bgB.toFixed(2); }
-      if (typeof d.trapDist === 'number') { cfgTrap.value = d.trapDist.toFixed(3); trapDistanceInput.value = d.trapDist.toFixed(3); }
+      if (typeof d.trapDist === 'number') setTrapM(d.trapDist);
       if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
@@ -1262,11 +1279,11 @@
     // Envia os valores do painel para o Arduino (sem gravar)
     async function sendConfigFields() {
       const bgA = parseFloat(cfgBgA.value), bgB = parseFloat(cfgBgB.value);
-      const trap = parseFloat(cfgTrap.value), tol = parseFloat(cfgTol.value);
+      const trap = (parseFloat(cfgTrap.value) || 0) / 100, tol = parseFloat(cfgTol.value);
       const filt = parseInt(cfgFilter.value, 10), maxS = parseFloat(cfgMaxSpeed.value);
       if (!(bgA > 0.1) || !(bgB > 0.1)) { alert('Informe a distância de fundo dos dois sensores (ou use "Capturar fundo agora").'); return false; }
       if (!(trap > 0)) { alert('Informe a distância entre os sensores (Δs).'); return false; }
-      const cmds = ['d' + trap.toFixed(3), 'ga' + bgA.toFixed(3), 'gb' + bgB.toFixed(3)];
+      const cmds = ['d' + trap.toFixed(4), 'ga' + bgA.toFixed(3), 'gb' + bgB.toFixed(3)];
       if (tol >= 0.05 && tol <= 5) cmds.push('t' + tol.toFixed(2));
       if (filt >= 1 && filt <= 10) cmds.push('f' + filt);
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
@@ -1310,9 +1327,9 @@
     if (btnDueCaptureBg) btnDueCaptureBg.addEventListener('click', () => sendDueCommand('b'));
     if (btnDueWake) btnDueWake.addEventListener('click', () => sendDueCommand('w'));
     if (btnDueSyncDist) btnDueSyncDist.addEventListener('click', () => {
-      const d = parseFloat(trapDistanceInput.value) || 0.50;
-      sendDueCommand('d' + d.toFixed(3));
-      alert(`Distância Δs = ${d.toFixed(3)}m sincronizada com o Arduino Due!`);
+      const d = getTrapM();
+      sendDueCommand('d' + d.toFixed(4));
+      alert(`Distância Δs = ${(d * 100).toFixed(1)} cm sincronizada com o Arduino Due!`);
     });
     if (btnDueZero) btnDueZero.addEventListener('click', () => sendDueCommand('z'));
 
@@ -1658,7 +1675,7 @@
 
     function calcularVelocidade(deltaMs, directionStr) {
       // SEM LIMITE MÍNIMO ENTRE SENSORES
-      const trapDist = parseFloat(trapDistanceInput.value) || 0.10;
+      const trapDist = getTrapM(0.10);
       const deltaSec = deltaMs / 1000.0;
       const v_m_s = trapDist / deltaSec;
       const v_km_h = v_m_s * 3.6;
@@ -1715,13 +1732,13 @@
           const diff = r.kmh - r.realKmh;
           const errorPct = ((diff / r.realKmh) * 100);
           const factor = r.realKmh / r.kmh;
-          const sugDist = (r.trapDist * factor).toFixed(3);
+          const sugDist = (r.trapDist * factor * 100).toFixed(1);
           const isClose = Math.abs(diff) <= 1.5;
           const col = isClose ? '#3fb950' : (diff > 0 ? '#ff7b72' : '#f0883e');
           compHtml = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist}m</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist} cm</strong></div>
             </div>
           `;
         }
@@ -1748,7 +1765,7 @@
               ${r.deltaMs.toFixed(1)} ms
               ${r.deltaUs ? `<div style="font-size: 0.68rem; color: #58a6ff; font-weight: 700;">${r.deltaUs} µs</div>` : ''}
             </td>
-            <td>${r.trapDist.toFixed(2)} m</td>
+            <td>${(r.trapDist * 100).toFixed(1)} cm</td>
             <td style="color: var(--sensor-a-color); font-weight: 600;">
               ${r.dir}
               ${r.estLengthM ? `<div style="font-size: 0.68rem; color: var(--text-muted); font-weight: normal;">Comp: ${r.estLengthM.toFixed(2)}m</div>` : ''}
@@ -1772,13 +1789,13 @@
           const diff = row.kmh - row.realKmh;
           const errorPct = ((diff / row.realKmh) * 100);
           const factor = row.realKmh / row.kmh;
-          const sugDist = (row.trapDist * factor).toFixed(3);
+          const sugDist = (row.trapDist * factor * 100).toFixed(1);
           const isClose = Math.abs(diff) <= 1.5;
           const col = isClose ? '#3fb950' : (diff > 0 ? '#ff7b72' : '#f0883e');
           cell.innerHTML = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist}m</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist} cm</strong></div>
             </div>
           `;
         } else {
@@ -1804,12 +1821,12 @@
       let sumFactors = 0;
       validRows.forEach(r => { sumFactors += (r.realKmh / r.kmh); });
       const avgFactor = sumFactors / validRows.length;
-      const currentTrap = parseFloat(trapDistanceInput.value) || 0.50;
-      suggestedTrapDistGlobal = parseFloat((currentTrap * avgFactor).toFixed(3));
+      const currentTrap = getTrapM();
+      suggestedTrapDistGlobal = parseFloat((currentTrap * avgFactor).toFixed(4));
 
       const statsEl = document.getElementById('calibStatsText');
       if (statsEl) {
-        statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real do carro: Fator médio de ajuste é <strong>${avgFactor.toFixed(2)}x</strong>. Para o velocímetro bater 100% com o painel do carro, a distância física real deve ser configurada em <strong style="color: #388bfd; font-size: 0.95rem;">${suggestedTrapDistGlobal} metros</strong> (atualmente configurado em ${currentTrap.toFixed(2)}m).`;
+        statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real do carro: Fator médio de ajuste é <strong>${avgFactor.toFixed(2)}x</strong>. Para o velocímetro bater 100% com o painel do carro, a distância física real deve ser configurada em <strong style="color: #388bfd; font-size: 0.95rem;">${(suggestedTrapDistGlobal * 100).toFixed(1)} cm</strong> (atualmente configurado em ${(currentTrap * 100).toFixed(1)} cm).`;
       }
     }
 
@@ -1817,13 +1834,12 @@
     if (btnApplyCalib) {
       btnApplyCalib.addEventListener('click', () => {
         if (suggestedTrapDistGlobal && suggestedTrapDistGlobal > 0.001) {
-          trapDistanceInput.value = suggestedTrapDistGlobal;
-          if (cfgTrap) cfgTrap.value = suggestedTrapDistGlobal;
+          setTrapM(suggestedTrapDistGlobal);
           if (writerDue) {
-            sendDueCommand('d' + suggestedTrapDistGlobal);
+            sendDueCommand('d' + suggestedTrapDistGlobal.toFixed(4));
           }
-          alert(`✓ Distância entre sensores (Δs) ajustada para ${suggestedTrapDistGlobal}m e sincronizada com o Arduino Due!`);
-          logTerm('CALIB', `🎯 Ajuste calibrado aplicado: Novo Δs = ${suggestedTrapDistGlobal}m.`);
+          alert(`✓ Distância entre sensores (Δs) ajustada para ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm e sincronizada com o Arduino Due!`);
+          logTerm('CALIB', `🎯 Ajuste calibrado aplicado: Novo Δs = ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm.`);
           updateCutoffs();
           sendTelemetry('CALIBRATION_APPLIED', { newTrapDist: suggestedTrapDistGlobal });
         }
@@ -2159,7 +2175,7 @@
 
     function simularPassagem(speedKmH, forward = true) {
       if (!isSim) return alert('Ative o Modo Simulação primeiro!');
-      const trapDist = parseFloat(trapDistanceInput.value) || 0.50;
+      const trapDist = getTrapM();
       const v_ms = speedKmH / 3.6;
       const transitMs = (trapDist / v_ms) * 1000;
 
