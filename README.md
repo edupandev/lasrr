@@ -6,6 +6,15 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 
 ---
 
+## Qual programa gravar no Arduino Due
+
+- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com saída `V+XXX.0` para a câmera depois do atraso da foto, modo só câmera, saída serial sem travar, limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
+- `arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino`: versão alternativa, com leitura intercalada dos sensores, rearme com os dois feixes livres e descarte de passagens em que frente e traseira não conferem.
+
+Os dois precisam da biblioteca **DueFlashStorage** e funcionam com o mesmo `index.html`.
+
+---
+
 ## 1. Vantagens do Arduino Due (Alta Precisão)
 
 | Característica | Modo PC Direto (2 Dongles USB) | Modo Arduino Due (Hardware Timing) |

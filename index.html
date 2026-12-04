@@ -6,16 +6,16 @@
   <title>Velocímetro Laser de Barreira Dupla - Meskernel PTFH</title>
   <style>
     :root {
-      --bg-main: #0d1117;
-      --bg-card: #161b22;
-      --border-color: #30363d;
-      --text-main: #f0f6fc;
-      --text-muted: #8b949e;
-      --accent-laser: #ff3344;
-      --sensor-a-color: #58a6ff;
-      --sensor-b-color: #f0883e;
-      --accent-green: #3fb950;
-      --accent-yellow: #d29922;
+      --bg-main: #f6f8fa;
+      --bg-card: #ffffff;
+      --border-color: #d0d7de;
+      --text-main: #1f2328;
+      --text-muted: #57606a;
+      --accent-laser: #cf222e;
+      --sensor-a-color: #0969da;
+      --sensor-b-color: #bc4c00;
+      --accent-green: #1a7f37;
+      --accent-yellow: #9a6700;
       --font-mono: 'Consolas', 'Fira Code', 'Courier New', monospace;
     }
 
@@ -68,7 +68,7 @@
     }
 
     select, input, button {
-      background: #21262d;
+      background: #eaeef2;
       border: 1px solid var(--border-color);
       color: var(--text-main);
       padding: 6px 11px;
@@ -80,7 +80,7 @@
 
     select:focus, input:focus {
       border-color: var(--sensor-a-color);
-      box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.2);
+      box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.2);
     }
 
     button {
@@ -90,7 +90,7 @@
       align-items: center;
       gap: 6px;
     }
-    button:hover:not(:disabled) { background: #30363d; }
+    button:hover:not(:disabled) { background: #d0d7de; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
 
     button.btn-sensor-a {
@@ -102,7 +102,7 @@
 
     button.btn-sensor-b {
       background: #bd561d;
-      border-color: #f0883e;
+      border-color: #bc4c00;
       color: #fff;
     }
     button.btn-sensor-b:hover:not(:disabled) { background: #d66424; }
@@ -115,14 +115,14 @@
     button.btn-primary:hover:not(:disabled) { background: #2ea043; }
 
     button.btn-wake {
-      background: #6e1c25;
+      background: #cf222e;
       border-color: var(--accent-laser);
       color: #fff;
       font-weight: 700;
     }
     button.btn-wake:hover:not(:disabled) {
-      background: #8b2530;
-      box-shadow: 0 0 10px rgba(255, 51, 68, 0.5);
+      background: #a40e26;
+      box-shadow: 0 0 10px rgba(207, 34, 46, 0.5);
     }
 
     .status-badge {
@@ -136,19 +136,19 @@
     }
     .status-disconnected {
       background: rgba(248, 81, 73, 0.15);
-      color: #f85149;
+      color: #cf222e;
       border: 1px solid rgba(248, 81, 73, 0.4);
     }
     .status-connected {
-      background: rgba(63, 185, 80, 0.15);
-      color: #3fb950;
-      border: 1px solid rgba(63, 185, 80, 0.4);
+      background: rgba(26, 127, 55, 0.15);
+      color: #1a7f37;
+      border: 1px solid rgba(26, 127, 55, 0.4);
     }
 
     /* CARD PRINCIPAL DO VELOCÍMETRO */
     .speed-radar-card {
-      background: linear-gradient(180deg, #161b22 0%, #0d1117 100%);
-      border: 2px solid #30363d;
+      background: linear-gradient(180deg, #ffffff 0%, #f6f8fa 100%);
+      border: 2px solid #d0d7de;
       border-radius: 10px;
       padding: 20px;
       margin-bottom: 16px;
@@ -195,9 +195,9 @@
       font-family: var(--font-mono);
       font-size: 4.5rem;
       font-weight: 800;
-      color: #fff;
+      color: #1f2328;
       line-height: 1;
-      text-shadow: 0 0 25px rgba(88, 166, 255, 0.35);
+      text-shadow: 0 0 25px rgba(9, 105, 218, 0.35);
     }
     .speed-unit {
       font-size: 1.6rem;
@@ -213,8 +213,8 @@
     }
 
     .speed-stats-box {
-      background: #0d1117;
-      border: 1px solid #30363d;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
       border-radius: 8px;
       padding: 12px 16px;
       display: flex;
@@ -229,7 +229,7 @@
     .stat-bold {
       font-family: var(--font-mono);
       font-weight: 700;
-      color: #fff;
+      color: #1f2328;
     }
 
     .direction-badge {
@@ -238,15 +238,15 @@
       border-radius: 12px;
       font-size: 0.8rem;
       font-weight: 700;
-      background: rgba(88, 166, 255, 0.15);
+      background: rgba(9, 105, 218, 0.15);
       color: var(--sensor-a-color);
-      border: 1px solid rgba(88, 166, 255, 0.4);
+      border: 1px solid rgba(9, 105, 218, 0.4);
     }
 
     /* CONFIGURAÇÃO DA DISTÂNCIA SEM LIMITE MÍNIMO */
     .trap-config-box {
-      background: #0d1117;
-      border: 1px solid #30363d;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
       border-radius: 8px;
       padding: 14px;
     }
@@ -307,8 +307,8 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      background: #0d1117;
-      border: 1px solid #30363d;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
       border-radius: 6px;
       padding: 12px 16px;
       margin-bottom: 10px;
@@ -317,7 +317,7 @@
       font-family: var(--font-mono);
       font-size: 2.4rem;
       font-weight: 700;
-      color: #fff;
+      color: #1f2328;
     }
 
     .beam-pill {
@@ -330,14 +330,14 @@
       gap: 4px;
     }
     .beam-clear {
-      background: rgba(63, 185, 80, 0.15);
+      background: rgba(26, 127, 55, 0.15);
       color: var(--accent-green);
-      border: 1px solid rgba(63, 185, 80, 0.4);
+      border: 1px solid rgba(26, 127, 55, 0.4);
     }
     .beam-blocked {
-      background: rgba(255, 51, 68, 0.2);
+      background: rgba(207, 34, 46, 0.2);
       color: var(--accent-laser);
-      border: 1px solid rgba(255, 51, 68, 0.5);
+      border: 1px solid rgba(207, 34, 46, 0.5);
       animation: pulse 0.5s infinite alternate;
     }
 
@@ -358,9 +358,9 @@
       position: relative;
       width: 100%;
       height: 230px;
-      background: #0d1117;
+      background: #f6f8fa;
       border-radius: 8px;
-      border: 1px solid #30363d;
+      border: 1px solid #d0d7de;
       overflow: hidden;
       margin-bottom: 16px;
     }
@@ -372,8 +372,8 @@
 
     /* Tabela de Histórico */
     .history-wrapper {
-      background: #0d1117;
-      border: 1px solid #30363d;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
       border-radius: 8px;
       max-height: 200px;
       overflow-y: auto;
@@ -386,24 +386,24 @@
       font-family: var(--font-mono);
     }
     table.data-table th {
-      background: #161b22;
+      background: #ffffff;
       color: var(--text-muted);
       text-align: left;
       padding: 8px 12px;
       position: sticky;
       top: 0;
-      border-bottom: 1px solid #30363d;
+      border-bottom: 1px solid #d0d7de;
     }
     table.data-table td {
       padding: 6px 12px;
-      border-bottom: 1px solid #21262d;
+      border-bottom: 1px solid #eaeef2;
     }
     table.data-table tr:hover { background: #1c2128; }
 
     /* Terminal de Diagnóstico */
     .term-box {
       background: #090d13;
-      border: 1px solid #30363d;
+      border: 1px solid #d0d7de;
       border-radius: 8px;
       height: 150px;
       overflow-y: auto;
@@ -422,8 +422,14 @@
     .term-time { color: var(--text-muted); min-width: 75px; }
     .term-a { color: var(--sensor-a-color); }
     .term-b { color: var(--sensor-b-color); }
-    .term-info { color: #8b949e; }
-    .term-alarm { color: #ff5566; font-weight: bold; }
+    .term-info { color: #57606a; }
+    .term-alarm { color: #d1242f; font-weight: bold; }
+    /* Tema claro */
+    body { background-color: var(--bg-main); color: var(--text-main); }
+    .card, .speed-radar-card, .trap-config-box { box-shadow: 0 1px 3px rgba(31, 35, 40, 0.08); }
+    input, select { background: #ffffff; color: #1f2328; border: 1px solid #d0d7de; }
+    button { background: #f6f8fa; color: #1f2328; }
+    #termBox { background: #f6f8fa !important; color: #1f2328 !important; }
   </style>
 </head>
 <body>
@@ -444,7 +450,7 @@
 
     <div class="toolbar">
       <!-- Modo Simulação -->
-      <button id="btnSimulate" style="background: #21262d;">
+      <button id="btnSimulate" style="background: #eaeef2;">
         Modo Simulação
       </button>
 
@@ -457,14 +463,14 @@
   </header>
 
   <!-- PAINEL PRINCIPAL DE CONEXÃO: ARDUINO DUE (HARDWARE TIMING 84 MHz) -->
-  <div style="background: linear-gradient(135deg, #161b22, #0d1a2d); border: 2px solid #388bfd; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(56, 139, 253, 0.15);">
+  <div style="background: linear-gradient(135deg, #ffffff, #ddf4ff); border: 2px solid #388bfd; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(56, 139, 253, 0.15);">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;">
       <div style="display: flex; align-items: center; gap: 10px;">
         <span style="font-size: 1.6rem;">⚡</span>
         <div>
-          <div style="font-weight: 800; font-size: 1.05rem; color: #58a6ff; display: flex; align-items: center; gap: 8px;">
+          <div style="font-weight: 800; font-size: 1.05rem; color: #0969da; display: flex; align-items: center; gap: 8px;">
             Arduino Due &bull; Alta Precisão Hardware (84 MHz / Microssegundos)
-            <span style="background: rgba(56, 139, 253, 0.2); border: 1px solid #388bfd; color: #58a6ff; font-size: 0.68rem; padding: 2px 7px; border-radius: 10px; font-weight: 700;">RECOMENDADO</span>
+            <span style="background: rgba(56, 139, 253, 0.2); border: 1px solid #388bfd; color: #0969da; font-size: 0.68rem; padding: 2px 7px; border-radius: 10px; font-weight: 700;">RECOMENDADO</span>
           </div>
           <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
             Conecte o cabo USB na <strong>Porta de Programação</strong> do Arduino Due. O microcontrolador lê os 2 sensores no mesmo chip com precisão de microssegundos (µs) e simetria perfeita!
@@ -480,36 +486,36 @@
     </div>
 
     <!-- Comandos rápidos para o Arduino Due -->
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-top: 1px solid rgba(48, 54, 61, 0.6); padding-top: 10px; font-size: 0.78rem;">
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-top: 1px solid rgba(208, 215, 222, 0.9); padding-top: 10px; font-size: 0.78rem;">
       <span style="color: var(--text-muted); font-weight: 600;">Comandos Rápidos no Due:</span>
       <button id="btnDueCaptureBg" style="padding: 4px 10px; font-size: 0.76rem; border-color: #388bfd;" title="Envia comando 'b' para o Due calibrar as paredes de fundo A e B">
         🎯 Capturar Fundos no Due ('b')
       </button>
-      <button id="btnDueWake" style="padding: 4px 10px; font-size: 0.76rem; border-color: #e3b341;" title="Envia comando 'w' para o Due acordar os dois sensores laser">
+      <button id="btnDueWake" style="padding: 4px 10px; font-size: 0.76rem; border-color: #9a6700;" title="Envia comando 'w' para o Due acordar os dois sensores laser">
         🚀 Acordar Sensores ('w')
       </button>
-      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #3fb950;" title="Envia comando 'd' com a distância Δs atual para a memória do Due">
+      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #1a7f37;" title="Envia comando 'd' com a distância Δs atual para a memória do Due">
         📏 Enviar Δs para o Due ('d')
       </button>
-      <button id="btnDueZero" style="padding: 4px 10px; font-size: 0.76rem; border-color: #ff7b72;" title="Envia comando 'z' para zerar o contador interno do Due">
+      <button id="btnDueZero" style="padding: 4px 10px; font-size: 0.76rem; border-color: #cf222e;" title="Envia comando 'z' para zerar o contador interno do Due">
         🔄 Zerar Contador ('z')
       </button>
-      <button id="btnToggleLegacy" style="margin-left: auto; padding: 4px 10px; font-size: 0.72rem; background: transparent; border-color: #30363d; color: var(--text-muted);">
+      <button id="btnToggleLegacy" style="margin-left: auto; padding: 4px 10px; font-size: 0.72rem; background: transparent; border-color: #d0d7de; color: var(--text-muted);">
         ⚙️ Modo Direto PC (2 Portas USB CH340)
       </button>
     </div>
   </div>
 
   <!-- CONFIGURAÇÃO DO ARDUINO (SALVA NA MEMÓRIA DO DUE) -->
-  <div id="cfgPanel" style="background: #0d1117; border: 2px solid #388bfd; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;">
+  <div id="cfgPanel" style="background: #f6f8fa; border: 2px solid #388bfd; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
       <div>
-        <div style="font-size: 1.05rem; font-weight: 800; color: #58a6ff;">⚙️ Configuração do Arduino</div>
+        <div style="font-size: 1.05rem; font-weight: 800; color: #0969da;">⚙️ Configuração do Arduino</div>
         <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
           1) Conecte o Due &nbsp;2) Ajuste o fundo e a distância &nbsp;3) Salve. Tudo fica gravado no Arduino e vale mesmo depois de desligar.
         </div>
       </div>
-      <span id="cfgStatus" style="font-size: 0.8rem; font-weight: 700; color: #8b949e;">Arduino não conectado</span>
+      <span id="cfgStatus" style="font-size: 0.8rem; font-weight: 700; color: #57606a;">Arduino não conectado</span>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; font-size: 0.84rem;">
@@ -547,20 +553,20 @@
       <button id="btnCfgCapture" style="border-color: #388bfd;" title="Lê as distâncias atuais dos dois sensores e usa como fundo (comando 'b')">
         🎯 Capturar fundo agora
       </button>
-      <button id="btnCfgSave" style="border-color: #3fb950;" title="Envia os valores acima e grava na memória do Arduino (comando 's')">
+      <button id="btnCfgSave" style="border-color: #1a7f37;" title="Envia os valores acima e grava na memória do Arduino (comando 's')">
         💾 Salvar no Arduino
       </button>
       <button id="btnCfgCamera" style="background: #238636; border-color: #2ea043; color: #fff; font-weight: 800; padding: 10px 18px; font-size: 0.95rem; box-shadow: 0 0 12px rgba(35, 134, 54, 0.4);" title="Grava tudo e liga o modo só câmera: o Arduino passa a enviar apenas V+XXX.0 e já começa assim ao ser religado (comando 'cs')">
         📷 Salvar e iniciar: só dados para a câmera
       </button>
-      <button id="btnCfgCameraOff" style="margin-left: auto; border-color: #ff7b72; font-size: 0.78rem;" title="Desliga o modo só câmera e grava assim (comandos 'c0' + 's')">
+      <button id="btnCfgCameraOff" style="margin-left: auto; border-color: #cf222e; font-size: 0.78rem;" title="Desliga o modo só câmera e grava assim (comandos 'c0' + 's')">
         ↩️ Desligar modo câmera
       </button>
     </div>
   </div>
 
   <!-- TOOLBAR LEGADA: SENSORES DIRETOS NO PC (2 PORTAS USB) -->
-  <div id="legacyToolbar" style="display: none; background: #161b22; border: 1px dashed #30363d; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; align-items: center;">
+  <div id="legacyToolbar" style="display: none; background: #ffffff; border: 1px dashed #d0d7de; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; align-items: center;">
     <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); width: 100%; margin-bottom: 4px;">
       Modo Legado: 2 Cabos USB Conectados Diretamente no PC (Sensor A + Sensor B)
     </span>
@@ -604,18 +610,18 @@
   </div>
 
   <!-- BARRA DE DIAGNÓSTICO E TELEMETRIA EM TEMPO REAL -->
-  <div style="background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 10px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.82rem;">
+  <div style="background: #ffffff; border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.82rem;">
     <div style="display: flex; align-items: center; gap: 8px;">
-      <span style="font-weight: 700; color: #58a6ff;">📡 Telemetria do Servidor:</span>
-      <span id="telemetryStatus" style="color: #3fb950; font-weight: 600;">🟢 Ativa (Monitorando leituras)</span>
+      <span style="font-weight: 700; color: #0969da;">📡 Telemetria do Servidor:</span>
+      <span id="telemetryStatus" style="color: #1a7f37; font-weight: 600;">🟢 Ativa (Monitorando leituras)</span>
     </div>
     <div style="display: flex; align-items: center; gap: 8px;">
       <span style="color: var(--text-muted);">Alinhamento dos Feixes:</span>
-      <span id="alignmentStatus" style="font-weight: 600; color: #8b949e;">Aguardando fundos capturados</span>
+      <span id="alignmentStatus" style="font-weight: 600; color: #57606a;">Aguardando fundos capturados</span>
     </div>
     <div style="display: flex; align-items: center; gap: 8px;">
       <span style="color: var(--text-muted);">Latência Teórica de Amostragem:</span>
-      <span id="sampleLatencyEst" style="font-family: var(--font-mono); font-weight: 700; color: #fff;">-- ms</span>
+      <span id="sampleLatencyEst" style="font-family: var(--font-mono); font-weight: 700; color: #1f2328;">-- ms</span>
     </div>
   </div>
 
@@ -712,10 +718,10 @@
       </div>
 
       <!-- Caixa de Diagnóstico do Sensor A -->
-      <div style="background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.75rem;">
+      <div style="background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.75rem;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
           <span style="color: var(--text-muted);">Status Serial:</span>
-          <span id="commStatusA" style="font-weight: bold; color: #8b949e;">Desconectado</span>
+          <span id="commStatusA" style="font-weight: bold; color: #57606a;">Desconectado</span>
         </div>
         <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
           <span style="color: var(--text-muted);">Último Pacote HEX:</span>
@@ -763,10 +769,10 @@
       </div>
 
       <!-- Caixa de Diagnóstico do Sensor B -->
-      <div style="background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.75rem;">
+      <div style="background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.75rem;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
           <span style="color: var(--text-muted);">Status Serial:</span>
-          <span id="commStatusB" style="font-weight: bold; color: #8b949e;">Desconectado</span>
+          <span id="commStatusB" style="font-weight: bold; color: #57606a;">Desconectado</span>
         </div>
         <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
           <span style="color: var(--text-muted);">Último Pacote HEX:</span>
@@ -824,10 +830,10 @@
     </div>
 
     <!-- BANNER DO ASSISTENTE DE CALIBRAÇÃO INTELIGENTE -->
-    <div id="calibrationBanner" style="display: none; background: #0d1117; border: 1px solid #388bfd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.8rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+    <div id="calibrationBanner" style="display: none; background: #f6f8fa; border: 1px solid #388bfd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.8rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
       <div style="flex: 1; min-width: 250px;">
-        <span style="color: #58a6ff; font-weight: 700;">🎯 Assistente de Calibração:</span>
-        <span id="calibStatsText" style="color: #f0f6fc; margin-left: 6px;">Digite a velocidade real do carro na tabela para ver a sugestão de ajuste...</span>
+        <span style="color: #0969da; font-weight: 700;">🎯 Assistente de Calibração:</span>
+        <span id="calibStatsText" style="color: #1f2328; margin-left: 6px;">Digite a velocidade real do carro na tabela para ver a sugestão de ajuste...</span>
       </div>
       <button id="btnApplyCalib" style="background: #238636; border-color: #2ea043; color: #fff; font-size: 0.75rem; padding: 5px 12px; font-weight: 700; border-radius: 6px;">
         🎯 Aplicar Ajuste Calibrado em Δs
@@ -841,7 +847,7 @@
             <th style="width: 40px;">#</th>
             <th style="width: 105px;">Horário</th>
             <th style="width: 110px;">Vel. Medida</th>
-            <th style="width: 145px; background: rgba(56, 139, 253, 0.15); color: #58a6ff;">🚗 Vel. Real (Carro)</th>
+            <th style="width: 145px; background: rgba(56, 139, 253, 0.15); color: #0969da;">🚗 Vel. Real (Carro)</th>
             <th style="width: 145px; background: rgba(56, 139, 253, 0.08);">Diferença / Ajuste</th>
             <th style="width: 75px;">m/s</th>
             <th style="width: 95px;">Tempo (Δt)</th>
@@ -908,10 +914,10 @@
         if (maxHz > 0) {
           const lat = (1000 / maxHz).toFixed(1);
           latEl.innerText = `±${lat} ms (em ${maxHz} Hz)`;
-          latEl.style.color = maxHz >= 50 ? '#3fb950' : (maxHz >= 20 ? '#d29922' : '#ff3344');
+          latEl.style.color = maxHz >= 50 ? '#1a7f37' : (maxHz >= 20 ? '#9a6700' : '#cf222e');
         } else {
           latEl.innerText = '-- ms';
-          latEl.style.color = '#fff';
+          latEl.style.color = '#1f2328';
         }
       }
 
@@ -967,12 +973,12 @@
         badgeDue.className = 'status-badge status-connected';
         badgeDue.innerText = '🟢 Due Conectado (115200 bps)';
         btnConnectDue.style.background = '#da3633';
-        btnConnectDue.style.borderColor = '#f85149';
+        btnConnectDue.style.borderColor = '#cf222e';
         btnConnectDue.innerText = '🔌 Desconectar Due';
         commStatusA.innerText = '🟢 Via Arduino Due';
-        commStatusA.style.color = '#3fb950';
+        commStatusA.style.color = '#1a7f37';
         commStatusB.innerText = '🟢 Via Arduino Due';
-        commStatusB.style.color = '#3fb950';
+        commStatusB.style.color = '#1a7f37';
       } else {
         badgeDue.className = 'status-badge status-disconnected';
         badgeDue.innerText = 'Due: Desconectado';
@@ -1018,12 +1024,20 @@
 
         // Abrir a porta reinicia o Due. Depois que ele sobe, sai do modo só câmera apenas enquanto
         // configura (c0 não é gravado: ao religar, volta ao que estiver salvo) e lê a configuração salva.
-        setCfgStatus('Conectado. Lendo a configuração salva no Arduino...', '#e3b341');
+        setCfgStatus('Conectado. Lendo a configuração salva no Arduino...', '#9a6700');
         initialSyncPending = true;
         setTimeout(async () => {
-          await sendDueCommand('c0');
-          await sleepMs(150);
-          await sendDueCommand('k');
+          // Pede a configuração salva; se o Arduino não responder, tenta de novo.
+          for (let tentativa = 0; tentativa < 3 && initialSyncPending && writerDue; tentativa++) {
+            await sendDueCommand('c0');
+            await sleepMs(150);
+            await sendDueCommand('k');
+            await sleepMs(2500);
+          }
+          if (initialSyncPending && writerDue) {
+            initialSyncPending = false;
+            setCfgStatus('⚠️ O programa gravado no Arduino não devolveu a configuração (versão sem memória). Grave o laser.ino novo para salvar e recuperar os valores.', '#cf222e');
+          }
         }, 1800);
 
         readDueLoop();
@@ -1050,7 +1064,7 @@
         portDue = null;
       }
       updateDueBadge(false);
-      setCfgStatus('Arduino não conectado', '#8b949e');
+      setCfgStatus('Arduino não conectado', '#57606a');
       logTerm('DUE', 'Arduino Due desconectado.');
     }
 
@@ -1212,22 +1226,22 @@
           setTrapM(trapD); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
           if (typeof data.bgA === 'number') { cfgBgA.value = data.bgA.toFixed(2); }
           if (typeof data.bgB === 'number') { cfgBgB.value = data.bgB.toFixed(2); }
-          setCfgStatus('⚠️ Nada salvo no Arduino: usando os valores da página. Capture o fundo e salve.', '#e3b341');
+          setCfgStatus('⚠️ Nada salvo no Arduino: usando os valores da página. Capture o fundo e salve.', '#9a6700');
           return;
         }
         applyConfigToFields(data);
         setCfgStatus(data.saved
           ? (data.cameraOnly ? '💾 Configuração salva no Arduino · modo câmera ao ligar: LIGADO' : '💾 Configuração salva no Arduino · modo câmera ao ligar: desligado')
-          : '⚠️ Nada salvo no Arduino ainda (valores padrão)', data.saved ? '#3fb950' : '#e3b341');
+          : '⚠️ Nada salvo no Arduino ainda (valores padrão)', data.saved ? '#1a7f37' : '#9a6700');
       }
       else if (data.type === 'SAVED') {
         if (data.ok === false) {
-          setCfgStatus('❌ Erro ao gravar na memória do Arduino', '#ff7b72');
+          setCfgStatus('❌ Erro ao gravar na memória do Arduino', '#cf222e');
         } else if (data.cameraOnly) {
-          setCfgStatus('📷 Salvo. Modo câmera ATIVO: o Arduino já está marcando e envia só V+XXX.0. Pode desconectar o computador.', '#3fb950');
+          setCfgStatus('📷 Salvo. Modo câmera ATIVO: o Arduino já está marcando e envia só V+XXX.0. Pode desconectar o computador.', '#1a7f37');
           playBeep(990, 0.15);
         } else {
-          setCfgStatus('💾 Configuração salva no Arduino', '#3fb950');
+          setCfgStatus('💾 Configuração salva no Arduino', '#1a7f37');
         }
       }
     }
@@ -1265,7 +1279,7 @@
     function setCfgStatus(text, color) {
       if (!cfgStatus) return;
       cfgStatus.innerText = text;
-      cfgStatus.style.color = color || '#8b949e';
+      cfgStatus.style.color = color || '#57606a';
     }
 
     function applyConfigToFields(d) {
@@ -1305,7 +1319,7 @@
     document.getElementById('btnCfgCapture').addEventListener('click', async () => {
       if (!requireDue()) return;
       await sendDueCommand('b');
-      setCfgStatus('🎯 Fundo capturado (ainda não salvo): confira os valores e salve.', '#e3b341');
+      setCfgStatus('🎯 Fundo capturado (ainda não salvo): confira os valores e salve.', '#9a6700');
     });
     document.getElementById('btnCfgSave').addEventListener('click', async () => {
       if (!requireDue()) return;
@@ -1424,19 +1438,19 @@
       const el = document.getElementById('alignmentStatus');
       if (!el) return;
       if (isNaN(bgA) || isNaN(bgB) || distA === null || distB === null) {
-        el.style.color = '#8b949e';
+        el.style.color = '#57606a';
         el.innerText = 'Aguardando fundos capturados';
         return;
       }
       const diff = Math.abs(bgA - bgB);
       if (diff < 0.08) {
-        el.style.color = '#3fb950';
+        el.style.color = '#1a7f37';
         el.innerText = `✓ Feixes Paralelos (Dif: ${(diff * 100).toFixed(0)}cm)`;
       } else if (diff < 0.25) {
-        el.style.color = '#d29922';
+        el.style.color = '#9a6700';
         el.innerText = `🟡 Ligeira Diferença de Fundo: ${(diff * 100).toFixed(0)}cm`;
       } else {
-        el.style.color = '#ff3344';
+        el.style.color = '#cf222e';
         el.innerText = `🚨 Feixes Não Paralelos (${(diff * 100).toFixed(0)}cm de desvio!)`;
       }
     }
@@ -1648,10 +1662,10 @@
       directionBadge.innerText = dir;
 
       if (overspeed) {
-        speedNum.style.color = '#ff3344';
+        speedNum.style.color = '#cf222e';
         playBeep(1200, 0.3);
       } else {
-        speedNum.style.color = '#3fb950';
+        speedNum.style.color = '#1a7f37';
         playBeep(980, 0.15);
       }
 
@@ -1737,11 +1751,11 @@
           const factor = r.realKmh / r.kmh;
           const sugDist = (r.trapDist * factor * 100).toFixed(1);
           const isClose = Math.abs(diff) <= 1.5;
-          const col = isClose ? '#3fb950' : (diff > 0 ? '#ff7b72' : '#f0883e');
+          const col = isClose ? '#1a7f37' : (diff > 0 ? '#cf222e' : '#bc4c00');
           compHtml = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist} cm</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #0969da;">${sugDist} cm</strong></div>
             </div>
           `;
         }
@@ -1750,7 +1764,7 @@
           <tr id="row-pass-${r.id}">
             <td style="color: var(--sensor-a-color); font-weight: bold;">#${r.id}</td>
             <td>${r.time}</td>
-            <td style="font-weight: 800; font-size: 0.95rem; color: ${r.overspeed ? '#ff3344' : '#fff'};">
+            <td style="font-weight: 800; font-size: 0.95rem; color: ${r.overspeed ? '#cf222e' : '#1f2328'};">
               ${r.kmh.toFixed(1)} km/h
             </td>
             <td style="background: rgba(56, 139, 253, 0.08);">
@@ -1758,7 +1772,7 @@
                 <input type="number" step="0.1" min="0" placeholder="ex: 30.0" 
                   value="${r.realKmh !== null ? r.realKmh : ''}" 
                   oninput="handleRealSpeedChange(${r.id}, this.value)"
-                  style="width: 78px; padding: 3px 5px; font-size: 0.82rem; font-weight: 700; text-align: right; border-color: #388bfd; background: #0d1117; color: #58a6ff; border-radius: 4px;">
+                  style="width: 78px; padding: 3px 5px; font-size: 0.82rem; font-weight: 700; text-align: right; border-color: #388bfd; background: #f6f8fa; color: #0969da; border-radius: 4px;">
                 <span style="font-size: 0.72rem; color: var(--text-muted);">km/h</span>
               </div>
             </td>
@@ -1766,14 +1780,14 @@
             <td style="color: var(--text-muted);">${r.ms.toFixed(2)}</td>
             <td style="font-family: var(--font-mono); font-size: 0.82rem;">
               ${r.deltaMs.toFixed(1)} ms
-              ${r.deltaUs ? `<div style="font-size: 0.68rem; color: #58a6ff; font-weight: 700;">${r.deltaUs} µs</div>` : ''}
+              ${r.deltaUs ? `<div style="font-size: 0.68rem; color: #0969da; font-weight: 700;">${r.deltaUs} µs</div>` : ''}
             </td>
             <td>${(r.trapDist * 100).toFixed(1)} cm</td>
             <td style="color: var(--sensor-a-color); font-weight: 600;">
               ${r.dir}
               ${r.estLengthM ? `<div style="font-size: 0.68rem; color: var(--text-muted); font-weight: normal;">Comp: ${r.estLengthM.toFixed(2)}m</div>` : ''}
             </td>
-            <td><span style="color: ${r.overspeed ? '#ff3344' : '#3fb950'}; font-weight: 600;">${r.overspeed ? '⚠ Excesso' : '✓ Normal'}</span></td>
+            <td><span style="color: ${r.overspeed ? '#cf222e' : '#1a7f37'}; font-weight: 600;">${r.overspeed ? '⚠ Excesso' : '✓ Normal'}</span></td>
           </tr>
         `;
       }).join('');
@@ -1794,11 +1808,11 @@
           const factor = row.realKmh / row.kmh;
           const sugDist = (row.trapDist * factor * 100).toFixed(1);
           const isClose = Math.abs(diff) <= 1.5;
-          const col = isClose ? '#3fb950' : (diff > 0 ? '#ff7b72' : '#f0883e');
+          const col = isClose ? '#1a7f37' : (diff > 0 ? '#cf222e' : '#bc4c00');
           cell.innerHTML = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #58a6ff;">${sugDist} cm</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #0969da;">${sugDist} cm</strong></div>
             </div>
           `;
         } else {
@@ -1898,10 +1912,10 @@
 
       if (isValid) {
         commStatusA.innerText = '🟢 Leitura OK';
-        commStatusA.style.color = '#3fb950';
+        commStatusA.style.color = '#1a7f37';
       } else {
         commStatusA.innerText = '🟡 Sem Eco / Feixe Obstruído';
-        commStatusA.style.color = '#d29922';
+        commStatusA.style.color = '#9a6700';
       }
 
       const bg = parseFloat(bgAInput.value) || 4.0;
@@ -1953,10 +1967,10 @@
 
       if (isValid) {
         commStatusB.innerText = '🟢 Leitura OK';
-        commStatusB.style.color = '#3fb950';
+        commStatusB.style.color = '#1a7f37';
       } else {
         commStatusB.innerText = '🟡 Sem Eco / Feixe Obstruído';
-        commStatusB.style.color = '#d29922';
+        commStatusB.style.color = '#9a6700';
       }
 
       const bg = parseFloat(bgBInput.value) || 4.0;
@@ -2070,7 +2084,7 @@
       } catch (e) {
         logTerm('A', `Erro ao conectar: ${e.message}`);
         commStatusA.innerText = 'Erro ao abrir';
-        commStatusA.style.color = '#f85149';
+        commStatusA.style.color = '#cf222e';
         alert(`Erro Sensor A: ${e.message}`);
       }
     });
@@ -2116,7 +2130,7 @@
       } catch (e) {
         logTerm('B', `Erro ao conectar: ${e.message}`);
         commStatusB.innerText = 'Erro ao abrir';
-        commStatusB.style.color = '#f85149';
+        commStatusB.style.color = '#cf222e';
         alert(`Erro Sensor B: ${e.message}`);
       }
     });
@@ -2170,7 +2184,7 @@
       isSim = false;
       clearInterval(simTimer);
       btnSimulate.innerText = 'Modo Simulação';
-      btnSimulate.style.borderColor = '#30363d';
+      btnSimulate.style.borderColor = '#d0d7de';
       simPassButtons.style.display = 'none';
       if (!portA) { badgeA.className = 'status-badge status-disconnected'; badgeA.innerText = 'A: Off'; }
       if (!portB) { badgeB.className = 'status-badge status-disconnected'; badgeB.innerText = 'B: Off'; }
@@ -2228,7 +2242,7 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      ctx.strokeStyle = '#21262d';
+      ctx.strokeStyle = '#d0d7de';
       ctx.lineWidth = 1;
       for (let y = 30; y < h; y += 40) {
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
@@ -2254,8 +2268,8 @@
         ctx.stroke();
       }
 
-      plot(chartHistoryA, '#58a6ff');
-      plot(chartHistoryB, '#f0883e');
+      plot(chartHistoryA, '#0969da');
+      plot(chartHistoryB, '#bc4c00');
     }
   </script>
 </body>
