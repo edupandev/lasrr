@@ -357,7 +357,7 @@
     .chart-wrapper {
       position: relative;
       width: 100%;
-      height: 230px;
+      height: 420px;
       background: #f6f8fa;
       border-radius: 8px;
       border: 1px solid #d0d7de;
@@ -542,6 +542,10 @@
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Tempo entre a passagem e o envio de V+XXX.0 para a câmera fazer a foto">
         <span>Atraso da foto (câmera)</span>
         <span><input type="number" id="cfgCamDelay" step="50" min="0" max="10000" value="900" style="width: 90px;"> ms</span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quanto o Sensor 2 demora a mais que o Sensor 1 para acusar o corte. Calculado pela calibração com a velocidade real; normalmente fica entre -5 e 5 ms.">
+        <span>Correção de tempo do Sensor 2</span>
+        <span><input type="number" id="cfgLag" step="0.1" min="-99" max="99" value="0.0" style="width: 90px;"> ms</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Limite do alarme</span>
@@ -814,8 +818,18 @@
         <span style="color: var(--sensor-b-color); font-weight: 700;">● Sensor B</span>
       </div>
     </div>
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.8rem;">
+      <button id="btnChartPause" style="font-weight: 700; min-width: 110px;">⏸ Pausar</button>
+      <span style="color: var(--text-muted);">Janela:</span>
+      <button class="chart-zoom" data-s="5">5 s</button>
+      <button class="chart-zoom" data-s="10">10 s</button>
+      <button class="chart-zoom" data-s="30">30 s</button>
+      <button class="chart-zoom" data-s="60">60 s</button>
+      <input type="range" id="chartScroll" min="0" max="0" value="0" style="flex: 1; min-width: 160px;" title="Arraste para voltar no tempo (pausa o gráfico)">
+      <span id="chartInfo" style="color: var(--text-muted); font-family: var(--font-mono); min-width: 150px; text-align: right;">ao vivo</span>
+    </div>
     <div class="chart-wrapper">
-      <canvas id="dualChart"></canvas>
+      <canvas id="dualChart" title="Roda do mouse ou arrastar: volta no tempo · Duplo clique: ao vivo"></canvas>
     </div>
   </div>
 
@@ -929,6 +943,7 @@
     }, 1000);
 
     let chartHistoryA = [], chartHistoryB = [];
+    const CHART_MAX = 2400;   // ~2 minutos a 20 leituras por segundo
 
     // Web Audio API
     let audioCtx = null;
@@ -1140,13 +1155,13 @@
           distA = data.distA;
           distValA.innerText = data.distA.toFixed(2);
           chartHistoryA.push(data.distA);
-          if (chartHistoryA.length > 80) chartHistoryA.shift();
+          if (chartHistoryA.length > CHART_MAX) chartHistoryA.shift();
         }
         if (typeof data.distB === 'number') {
           distB = data.distB;
           distValB.innerText = data.distB.toFixed(2);
           chartHistoryB.push(data.distB);
-          if (chartHistoryB.length > 80) chartHistoryB.shift();
+          if (chartHistoryB.length > CHART_MAX) chartHistoryB.shift();
         }
 
         if (typeof data.blockedA === 'boolean') {
@@ -1208,6 +1223,7 @@
       else if (data.type === 'CONFIG') {
         if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
         if (typeof data.cameraDelayMs === 'number' && cfgCamDelay) cfgCamDelay.value = data.cameraDelayMs;
+        if (typeof data.sensorLagMs === 'number' && cfgLag) cfgLag.value = data.sensorLagMs.toFixed(2);
       }
       else if (data.type === 'CONFIG_ALL') {
         const firstAfterConnect = initialSyncPending;
@@ -1254,6 +1270,7 @@
     const cfgFilter = document.getElementById('cfgFilter');
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
     const cfgCamDelay = document.getElementById('cfgCamDelay');
+    const cfgLag = document.getElementById('cfgLag');
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -1290,6 +1307,7 @@
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
       if (typeof d.cameraDelayMs === 'number') cfgCamDelay.value = d.cameraDelayMs;
+      if (typeof d.sensorLagMs === 'number') cfgLag.value = d.sensorLagMs.toFixed(2);
       updateCutoffs();
     }
 
@@ -1304,6 +1322,8 @@
       if (tol >= 0.05 && tol <= 5) cmds.push('t' + tol.toFixed(2));
       if (filt >= 1 && filt <= 10) cmds.push('f' + filt);
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
+      const lag = parseFloat(cfgLag.value);
+      if (lag > -100 && lag < 100) cmds.push('o' + lag.toFixed(2));
       const camDelay = parseInt(cfgCamDelay.value, 10);
       if (camDelay >= 0 && camDelay <= 10000) cmds.push('y' + camDelay);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
@@ -1734,6 +1754,7 @@
     }, 250);
 
     let suggestedTrapDistGlobal = null;
+    let suggestedLagGlobal = null;
 
     function renderHistory() {
       const banner = document.getElementById('calibrationBanner');
@@ -1835,15 +1856,48 @@
       }
 
       banner.style.display = 'flex';
-      let sumFactors = 0;
-      validRows.forEach(r => { sumFactors += (r.realKmh / r.kmh); });
-      const avgFactor = sumFactors / validRows.length;
       const currentTrap = getTrapM();
-      suggestedTrapDistGlobal = parseFloat((currentTrap * avgFactor).toFixed(4));
+      const currentLag = parseFloat(cfgLag ? cfgLag.value : 0) || 0;
 
+      // Modelo: tempo medido (sem a correção atual) = Δs / v_real + sentido × atraso
+      // (sentido = +1 na ida 1->2, -1 na volta 2->1). Com passagens em velocidades diferentes,
+      // mínimos quadrados dá a distância (Δs) e o atraso do Sensor 2 juntos.
+      const pts = validRows.map(r => {
+        const s = String(r.dir).startsWith('A') ? 1 : -1;
+        const vReal = r.realKmh / 3.6;
+        const tRaw = r.trapDist / (r.kmh / 3.6) + s * currentLag / 1000;   // desfaz a correção já aplicada
+        return { x: 1 / vReal, s, t: tRaw };
+      });
+      let sxx = 0, sxs = 0, sss = 0, sxt = 0, sst = 0;
+      pts.forEach(p => { sxx += p.x * p.x; sxs += p.x * p.s; sss += p.s * p.s; sxt += p.x * p.t; sst += p.s * p.t; });
+      const det = sxx * sss - sxs * sxs;
+      const speeds = validRows.map(r => r.realKmh);
+      const spread = Math.max(...speeds) - Math.min(...speeds);
+      const hasBothDirs = pts.some(p => p.s > 0) && pts.some(p => p.s < 0);
+      let fitTrap = null, fitLag = null;
+      if (pts.length >= 2 && Math.abs(det) > 1e-12 && (spread >= 10 || hasBothDirs)) {
+        fitTrap = (sxt * sss - sst * sxs) / det;
+        fitLag = (sxx * sst - sxs * sxt) / det * 1000;
+      }
       const statsEl = document.getElementById('calibStatsText');
-      if (statsEl) {
-        statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real do carro: Fator médio de ajuste é <strong>${avgFactor.toFixed(2)}x</strong>. Para o velocímetro bater 100% com o painel do carro, a distância física real deve ser configurada em <strong style="color: #388bfd; font-size: 0.95rem;">${(suggestedTrapDistGlobal * 100).toFixed(1)} cm</strong> (atualmente configurado em ${(currentTrap * 100).toFixed(1)} cm).`;
+      if (fitTrap && fitTrap > 0.05 && fitTrap < 5 && Math.abs(fitLag) < 99) {
+        suggestedTrapDistGlobal = parseFloat(fitTrap.toFixed(4));
+        suggestedLagGlobal = parseFloat(fitLag.toFixed(2));
+        // erro que sobra depois do ajuste, para mostrar a qualidade
+        const resid = pts.map(p => { const t = p.t - p.s * fitLag / 1000; const v = fitTrap / t * 3.6; return Math.abs(v - 3.6 / p.x) / (3.6 / p.x) * 100; });
+        const maxErr = Math.max(...resid);
+        if (statsEl) statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real (${Math.min(...speeds).toFixed(0)}–${Math.max(...speeds).toFixed(0)} km/h): `
+          + `distância <strong style="color: #0969da; font-size: 0.95rem;">${(fitTrap * 100).toFixed(1)} cm</strong> e correção de tempo do Sensor 2 `
+          + `<strong style="color: #0969da; font-size: 0.95rem;">${fitLag.toFixed(2)} ms</strong> (hoje: ${(currentTrap * 100).toFixed(1)} cm e ${currentLag.toFixed(2)} ms). `
+          + `Com esses valores, o maior erro nestas passagens fica em <strong>${maxErr.toFixed(1)}%</strong>.`;
+      } else {
+        let sumFactors = 0;
+        validRows.forEach(r => { sumFactors += (r.realKmh / r.kmh); });
+        const avgFactor = sumFactors / validRows.length;
+        suggestedTrapDistGlobal = parseFloat((currentTrap * avgFactor).toFixed(4));
+        suggestedLagGlobal = null;
+        if (statsEl) statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong>: fator médio <strong>${avgFactor.toFixed(2)}x</strong>, distância sugerida <strong style="color: #0969da; font-size: 0.95rem;">${(suggestedTrapDistGlobal * 100).toFixed(1)} cm</strong> (hoje ${(currentTrap * 100).toFixed(1)} cm). `
+          + `<br>Para corrigir o erro que muda com a velocidade, informe a velocidade real de passagens <strong>lentas e rápidas</strong> (diferença de pelo menos 10 km/h) ou nos <strong>dois sentidos</strong>: aí o sistema calcula também a correção de tempo.`;
       }
     }
 
@@ -1852,10 +1906,14 @@
       btnApplyCalib.addEventListener('click', () => {
         if (suggestedTrapDistGlobal && suggestedTrapDistGlobal > 0.001) {
           setTrapM(suggestedTrapDistGlobal);
+          if (suggestedLagGlobal !== null && cfgLag) cfgLag.value = suggestedLagGlobal.toFixed(2);
           if (writerDue) {
             sendDueCommand('d' + suggestedTrapDistGlobal.toFixed(4));
+            if (suggestedLagGlobal !== null) sendDueCommand('o' + suggestedLagGlobal.toFixed(2));
           }
-          alert(`✓ Distância entre sensores (Δs) ajustada para ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm e sincronizada com o Arduino Due!`);
+          alert(`✓ Ajuste aplicado: distância ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm`
+            + (suggestedLagGlobal !== null ? ` e correção de tempo ${suggestedLagGlobal.toFixed(2)} ms` : '')
+            + `.\n\nPara ficar gravado no Arduino, clique em "💾 Salvar no Arduino" no painel de configuração.`);
           logTerm('CALIB', `🎯 Ajuste calibrado aplicado: Novo Δs = ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm.`);
           updateCutoffs();
           sendTelemetry('CALIBRATION_APPLIED', { newTrapDist: suggestedTrapDistGlobal });
@@ -1908,7 +1966,7 @@
       if (rawHexStr) lastHexA.innerText = rawHexStr.substring(0, 23);
 
       chartHistoryA.push(isValid ? distMeters : 0);
-      if (chartHistoryA.length > 80) chartHistoryA.shift();
+      if (chartHistoryA.length > CHART_MAX) chartHistoryA.shift();
 
       if (isValid) {
         commStatusA.innerText = '🟢 Leitura OK';
@@ -1963,7 +2021,7 @@
       if (rawHexStr) lastHexB.innerText = rawHexStr.substring(0, 23);
 
       chartHistoryB.push(isValid ? distMeters : 0);
-      if (chartHistoryB.length > 80) chartHistoryB.shift();
+      if (chartHistoryB.length > CHART_MAX) chartHistoryB.shift();
 
       if (isValid) {
         commStatusB.innerText = '🟢 Leitura OK';
@@ -2236,40 +2294,131 @@
     window.addEventListener('resize', resizeCanvas);
     resizeCanvas();
 
+    // ---- Gráfico do sinal: maior, com pausa, rolagem e zoom; escala centralizada no sinal ----
+    // Pausado, o gráfico mostra uma cópia do histórico do momento da pausa; os dados novos continuam
+    // chegando por trás. Rolar (barra, roda do mouse ou arrastar) pausa; duplo clique ou "Ao vivo" volta.
+    let chartPaused = false, chartSnapA = null, chartSnapB = null;
+    let chartWindow = 200;   // amostras na tela (20 por segundo => 10 s)
+    let chartOffset = 0;     // amostras de distância do fim (0 = mais recente)
+    const SAMPLES_PER_S = 20;
+    const btnChartPause = document.getElementById('btnChartPause');
+    const chartScroll = document.getElementById('chartScroll');
+    const chartInfo = document.getElementById('chartInfo');
+
+    function chartData() { return chartPaused ? [chartSnapA, chartSnapB] : [chartHistoryA, chartHistoryB]; }
+    function setChartPaused(p) {
+      chartPaused = p;
+      if (p) { chartSnapA = chartHistoryA.slice(); chartSnapB = chartHistoryB.slice(); }
+      else { chartOffset = 0; chartSnapA = chartSnapB = null; }
+      btnChartPause.innerText = p ? '▶ Ao vivo' : '⏸ Pausar';
+      btnChartPause.style.background = p ? '#ddf4ff' : '';
+      drawDualChart();
+    }
+    function scrollChart(deltaSamples) {
+      if (!chartPaused) setChartPaused(true);
+      const [a, b] = chartData();
+      const total = Math.max(a.length, b.length);
+      chartOffset = Math.max(0, Math.min(Math.max(0, total - chartWindow), chartOffset + deltaSamples));
+      drawDualChart();
+    }
+    btnChartPause.addEventListener('click', () => setChartPaused(!chartPaused));
+    document.querySelectorAll('.chart-zoom').forEach(btn => btn.addEventListener('click', () => {
+      chartWindow = parseInt(btn.dataset.s, 10) * SAMPLES_PER_S;
+      document.querySelectorAll('.chart-zoom').forEach(x => x.style.fontWeight = (x === btn ? '800' : ''));
+      drawDualChart();
+    }));
+    chartScroll.addEventListener('input', () => {
+      if (!chartPaused) setChartPaused(true);
+      chartOffset = parseInt(chartScroll.max, 10) - parseInt(chartScroll.value, 10);
+      drawDualChart();
+    });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); scrollChart(Math.sign(e.deltaY) * Math.max(1, Math.round(chartWindow / 10))); }, { passive: false });
+    let dragX = null;
+    canvas.addEventListener('mousedown', (e) => { dragX = e.clientX; });
+    window.addEventListener('mouseup', () => { dragX = null; });
+    canvas.addEventListener('mousemove', (e) => {
+      if (dragX === null) return;
+      const w = canvas.parentElement.getBoundingClientRect().width;
+      const dx = e.clientX - dragX;
+      const samples = Math.round(dx / w * chartWindow);
+      if (samples !== 0) { scrollChart(samples); dragX = e.clientX; }
+    });
+    canvas.addEventListener('dblclick', () => setChartPaused(false));
+
     function drawDualChart() {
       const rect = canvas.parentElement.getBoundingClientRect();
       const w = rect.width, h = rect.height;
-
+      const padL = 52, padR = 12, padT = 14, padB = 24;
       ctx.clearRect(0, 0, w, h);
 
+      const [arrA, arrB] = chartData();
+      const total = Math.max(arrA.length, arrB.length);
+      const maxOff = Math.max(0, total - chartWindow);
+      if (chartOffset > maxOff) chartOffset = maxOff;
+      chartScroll.max = String(maxOff);
+      chartScroll.value = String(maxOff - chartOffset);
+      const end = total - chartOffset;
+      const start = Math.max(0, end - chartWindow);
+      const visA = arrA.slice(Math.max(0, start - (total - arrA.length)), Math.max(0, end - (total - arrA.length)));
+      const visB = arrB.slice(Math.max(0, start - (total - arrB.length)), Math.max(0, end - (total - arrB.length)));
+      chartInfo.innerText = chartOffset === 0 && !chartPaused ? 'ao vivo'
+        : `${chartPaused ? 'pausado · ' : ''}-${(chartOffset / SAMPLES_PER_S).toFixed(1)} s`;
+
+      // Escala vertical centralizada no sinal visível (com folga), incluindo as linhas de disparo
+      const cutA = (parseFloat(bgAInput.value) || 0) - (parseFloat(tolAInput.value) || 0);
+      const cutB = (parseFloat(bgBInput.value) || 0) - (parseFloat(tolBInput.value) || 0);
+      const vals = visA.concat(visB).filter(v => v > 0.05);
+      if (cutA > 0) vals.push(cutA);
+      if (cutB > 0) vals.push(cutB);
+      let lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 6;
+      const mid = (lo + hi) / 2, span = Math.max(0.4, (hi - lo) * 1.3);
+      lo = mid - span / 2; hi = mid + span / 2;
+      const yOf = (v) => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
+
+      // Grade e escala (metros)
+      ctx.font = '11px Consolas, monospace';
+      ctx.fillStyle = '#57606a';
       ctx.strokeStyle = '#d0d7de';
       ctx.lineWidth = 1;
-      for (let y = 30; y < h; y += 40) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      const steps = 6;
+      for (let k = 0; k <= steps; k++) {
+        const v = lo + (hi - lo) * k / steps, y = yOf(v);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillText(v.toFixed(2) + ' m', 4, y + 4);
       }
-
-      const total = Math.max(chartHistoryA.length, chartHistoryB.length);
-      if (total < 2) return;
-
-      const yMin = 0, yMax = 6.0;
+      // Marcas de tempo (segundos)
+      const secs = chartWindow / SAMPLES_PER_S;
+      const every = secs <= 5 ? 1 : secs <= 10 ? 2 : secs <= 30 ? 5 : 10;
+      for (let sec = 0; sec <= secs; sec += every) {
+        const x = w - padR - sec / secs * (w - padL - padR);
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+        ctx.fillText(`-${(sec + chartOffset / SAMPLES_PER_S).toFixed(0)}s`, x - 14, h - 6);
+      }
+      // Linhas de disparo de cada feixe (fundo - tolerância)
+      ctx.setLineDash([6, 4]);
+      [[cutA, '#0969da'], [cutB, '#bc4c00']].forEach(([c, col]) => {
+        if (!(c > 0)) return;
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.55;
+        ctx.beginPath(); ctx.moveTo(padL, yOf(c)); ctx.lineTo(w - padR, yOf(c)); ctx.stroke();
+      });
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
 
       function plot(arr, color) {
         if (arr.length < 2) return;
         ctx.beginPath();
         ctx.strokeStyle = color;
-        ctx.lineWidth = 2.2;
-        const step = w / (arr.length - 1);
-        for (let i = 0; i < arr.length; i++) {
-          const x = i * step;
-          const y = h - ((arr[i] - yMin) / (yMax - yMin) * (h - 30) + 15);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
+        ctx.lineWidth = 2;
+        const n = arr.length;
+        for (let i = 0; i < n; i++) {
+          // Alinha pela direita: a amostra mais nova fica na borda direita
+          const x = w - padR - (n - 1 - i) / (chartWindow - 1) * (w - padL - padR);
+          const y = yOf(arr[i] > 0.05 ? arr[i] : lo);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
         ctx.stroke();
       }
-
-      plot(chartHistoryA, '#0969da');
-      plot(chartHistoryB, '#bc4c00');
+      plot(visA, '#0969da');
+      plot(visB, '#bc4c00');
     }
   </script>
 </body>

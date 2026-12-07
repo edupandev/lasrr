@@ -94,12 +94,21 @@ float tolB = 0.50f;                   // Tolerância de corte do Sensor 2
 uint8_t filterSamplesRequired = 3;    // Amostras consecutivas para confirmação anti-ruído (~6ms)
 
 // --- CONFIGURAÇÃO SALVA NA MEMÓRIA FLASH DO DUE (o Due não tem EEPROM) ---
-// Mesmo formato da versão do GitHub ("LAS2"): o index.html lê com 'k' e grava com 's' / 'cs'.
+// Formato "LAS3" (lê também LAS1/LAS2 das versões anteriores): o index.html lê com 'k' e grava com 's' / 'cs'.
 // Gravar um novo programa (Upload) apaga a flash: configure e salve de novo depois.
 const uint32_t CFG_MAGIC_V1 = 0x4C415331UL;  // "LAS1"
-const uint32_t CFG_MAGIC = 0x4C415332UL;     // "LAS2"
+const uint32_t CFG_MAGIC_V2 = 0x4C415332UL;  // "LAS2" (sem correção de tempo)
+const uint32_t CFG_MAGIC = 0x4C415333UL;     // "LAS3"
 const uint32_t CFG_ADDR  = 0;
-struct SavedConfig {
+
+// Correção de tempo entre os sensores (ms): quanto o Sensor 2 demora a mais que o Sensor 1 para
+// acusar o corte. Ida (1->2) subtrai, volta (2->1) soma. Um atraso fixo assim faz o erro mudar com a
+// velocidade (devagar pede uma distância, rápido pede outra) e com o sentido; o index.html calcula
+// junto com a distância a partir de passagens com a velocidade real.
+float sensorLagMs = 0.0f;
+
+// Formato antigo (LAS1/LAS2), para não perder a configuração salva antes da correção de tempo.
+struct SavedConfigV2 {
   uint32_t magic;
   float trapDistanceMeters;
   float maxSpeedLimitKmH;
@@ -112,26 +121,54 @@ struct SavedConfig {
   uint16_t cameraDelayMs;
   uint32_t checksum;
 };
+struct SavedConfig {
+  uint32_t magic;
+  float trapDistanceMeters;
+  float maxSpeedLimitKmH;
+  float bgDistA;
+  float tolA;
+  float bgDistB;
+  float tolB;
+  uint8_t filterSamplesRequired;
+  uint8_t cameraOnly;
+  uint16_t cameraDelayMs;
+  float sensorLagMs;
+  uint32_t checksum;
+};
 bool configLoadedFromFlash = false;
 
-uint32_t configChecksum(const SavedConfig &c) {
-  const uint8_t *p = (const uint8_t *)&c;
+uint32_t checksumBytes(const uint8_t *p, size_t n) {
   uint32_t sum = 0x1234ABCDUL;
-  for (size_t i = 0; i < offsetof(SavedConfig, checksum); i++) sum = (sum * 31UL) + p[i];
+  for (size_t i = 0; i < n; i++) sum = (sum * 31UL) + p[i];
   return sum;
 }
+uint32_t configChecksum(const SavedConfig &c) { return checksumBytes((const uint8_t *)&c, offsetof(SavedConfig, checksum)); }
 
 bool loadConfig() {
   SavedConfig c;
   memcpy(&c, flashStore.readAddress(CFG_ADDR), sizeof(c));
-  if ((c.magic != CFG_MAGIC && c.magic != CFG_MAGIC_V1) || c.checksum != configChecksum(c)) return false;
+  if (c.magic == CFG_MAGIC_V1 || c.magic == CFG_MAGIC_V2) {
+    // Configuração salva por uma versão anterior: lê no formato antigo, correção de tempo = 0.
+    SavedConfigV2 o;
+    memcpy(&o, flashStore.readAddress(CFG_ADDR), sizeof(o));
+    if (o.checksum != checksumBytes((const uint8_t *)&o, offsetof(SavedConfigV2, checksum))) return false;
+    c.trapDistanceMeters = o.trapDistanceMeters; c.maxSpeedLimitKmH = o.maxSpeedLimitKmH;
+    c.bgDistA = o.bgDistA; c.tolA = o.tolA; c.bgDistB = o.bgDistB; c.tolB = o.tolB;
+    c.filterSamplesRequired = o.filterSamplesRequired; c.cameraOnly = o.cameraOnly;
+    c.cameraDelayMs = (o.magic == CFG_MAGIC_V2) ? o.cameraDelayMs : (uint16_t)ATRASO_CAMERA_MS;
+    c.sensorLagMs = 0.0f;
+    c.magic = CFG_MAGIC;
+  } else if (c.magic != CFG_MAGIC || c.checksum != configChecksum(c)) {
+    return false;
+  }
+  if (c.sensorLagMs > -100.0f && c.sensorLagMs < 100.0f) sensorLagMs = c.sensorLagMs;
   trapDistanceMeters = c.trapDistanceMeters;
   maxSpeedLimitKmH = c.maxSpeedLimitKmH;
   bgDistA = c.bgDistA;  tolA = c.tolA;
   bgDistB = c.bgDistB;  tolB = c.tolB;
   filterSamplesRequired = c.filterSamplesRequired;
   cameraOnly = c.cameraOnly != 0;
-  if (c.magic == CFG_MAGIC && c.cameraDelayMs <= 10000) ATRASO_CAMERA_MS = c.cameraDelayMs;
+  if (c.cameraDelayMs <= 10000) ATRASO_CAMERA_MS = c.cameraDelayMs;
   return true;
 }
 
@@ -146,6 +183,7 @@ bool saveConfig(bool cameraFlag) {
   c.filterSamplesRequired = filterSamplesRequired;
   c.cameraOnly = cameraFlag ? 1 : 0;
   c.cameraDelayMs = (uint16_t)ATRASO_CAMERA_MS;
+  c.sensorLagMs = sensorLagMs;
   c.checksum = configChecksum(c);
   return flashStore.write(CFG_ADDR, (byte *)&c, sizeof(c));
 }
@@ -160,6 +198,7 @@ void printConfigJson(Print &out) {
   out.print(F(",\"filterSamples\":")); out.print(filterSamplesRequired);
   out.print(F(",\"cameraOnly\":")); out.print(cameraOnly ? F("true") : F("false"));
   out.print(F(",\"cameraDelayMs\":")); out.print(ATRASO_CAMERA_MS);
+  out.print(F(",\"sensorLagMs\":")); out.print(sensorLagMs, 2);
   out.print(F(",\"saved\":")); out.print(configLoadedFromFlash ? F("true") : F("false"));
   out.println(F("}"));
 }
@@ -406,7 +445,9 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
       OUT.println(F("[Feixe 2 - Sensor 2] 🚨 Cortado! Cronômetro em hardware iniciado..."));
     }
   } else if (trapState == WAITING_B && sensor == 'B') {
-    unsigned long deltaMicros = instantMicros - triggerMicrosA;
+    // Ida (1->2): desconta o atraso do Sensor 2 em relação ao Sensor 1
+    long corrigido = (long)(instantMicros - triggerMicrosA) - (long)(sensorLagMs * 1000.0f);
+    unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
     if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
     }
@@ -415,7 +456,9 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
     isBlockedB = false;
     digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && sensor == 'A') {
-    unsigned long deltaMicros = instantMicros - triggerMicrosB;
+    // Volta (2->1): soma o atraso do Sensor 2 (o cronômetro começou atrasado)
+    long corrigido = (long)(instantMicros - triggerMicrosB) + (long)(sensorLagMs * 1000.0f);
+    unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
     if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
     }
@@ -648,6 +691,14 @@ void processSerialCommands() {
         OUT.print(F("{\"type\":\"CONFIG\",\"maxSpeed\":")); OUT.print(maxSpeedLimitKmH, 1); OUT.println(F("}"));
       }
     }
+    // Correção de tempo do Sensor 2 em ms (o<ms>, pode ser negativa; ex: o2.5 ou o-1.8)
+    else if (cmd.startsWith("o") || cmd.startsWith("O")) {
+      float v = cmd.substring(1).toFloat();
+      if (v > -100.0f && v < 100.0f) {
+        sensorLagMs = v;
+        OUT.print(F("{\"type\":\"CONFIG\",\"sensorLagMs\":")); OUT.print(sensorLagMs, 2); OUT.println(F("}"));
+      }
+    }
     else if (cmd.startsWith("y") || cmd.startsWith("Y")) {
       long v = cmd.substring(1).toInt();
       if (v >= 0 && v <= 10000) {
@@ -676,6 +727,7 @@ void processSerialCommands() {
       OUT.println(F("  ga<m> / gb<m> / g<m> -> Fundo do Sensor 1 / 2 / ambos (ex: ga4.20)"));
       OUT.println(F("  l<km/h>  -> Limite do alarme (ex: l60)"));
       OUT.println(F("  y<ms>    -> Atraso do envio para a câmera (ex: y900)"));
+      OUT.println(F("  o<ms>    -> Correção de tempo do Sensor 2 (ex: o2.5; calculada pelo index)"));
       OUT.println(F("  s        -> Salva a configuração na memória do Arduino"));
       OUT.println(F("  cs       -> Salva e liga o modo só câmera (já começa assim ao religar)"));
       OUT.println(F("  k        -> Mostra a configuração atual (JSON)"));
@@ -792,7 +844,7 @@ void loop() {
   }
 
   // 6. Telemetria Contínua para a Interface Web (10 vezes por segundo = a cada 100ms)
-  if (trapState == IDLE && nowMs - lastTelemetryMillis >= 100UL) {
+  if (nowMs - lastTelemetryMillis >= 50UL) {   // 20x por segundo, pela fila (não trava a medição)
     lastTelemetryMillis = nowMs;
     OUT.print(F("{\"type\":\"TELEMETRY\",\"distA\":"));
     OUT.print(currentDistA, 2);
