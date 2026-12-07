@@ -146,6 +146,7 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 | `ga<m>` / `gb<m>` / `g<m>` | Define a distância de fundo do Sensor 1 / Sensor 2 / dos dois | `ga4.20` |
 | `l<km/h>` | Limite de velocidade para o alarme | `l60` |
 | `y<ms>` | Atraso entre a passagem e o envio de `V+XXX.0` para a câmera fazer a foto (padrão 900; `y0` = na hora) | `y900` |
+| `o<ms>` | Correção de tempo do Sensor 2 (quanto ele demora a mais que o Sensor 1 para acusar o corte); calculada pela calibração do `index.html` (só no `laser/laser.ino`) | `o2.5` |
 | `s` | Salva a configuração na memória flash do Arduino | `s` |
 | `cs` | Salva e liga o modo só câmera (já começa assim ao religar) | `cs` |
 | `c` / `c0` | Liga / desliga o modo só câmera até o próximo religamento | `c0` |
