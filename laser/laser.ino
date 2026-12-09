@@ -284,7 +284,8 @@ const uint32_t US_POR_BYTE = 87;
 void watchdogSetup(void) { watchdogEnable(4000); }
 // 2) Vigia dos sensores: sensor sem mandar pacote por SENSOR_MUDO_MS é reativado; se continuar mudo
 //    depois de 3 tentativas, a alimentação dele (PWR_EN) é desligada e religada.
-const unsigned long SENSOR_MUDO_MS = 1000;
+const unsigned long SENSOR_MUDO_MS = 2000;       // sem pacote por 2 s = mudo
+const unsigned long INTERVALO_REATIVA_MS = 5000; // tenta de novo no máximo a cada 5 s
 unsigned long ultimoPacoteMsA = 0, ultimoPacoteMsB = 0;
 unsigned long ultimaTentativaMsA = 0, ultimaTentativaMsB = 0;
 uint8_t tentativasA = 0, tentativasB = 0;
@@ -346,22 +347,38 @@ void wakeSensors() {
   OUT.println(F("{\"type\":\"ACK\",\"msg\":\"Sensores ativados com sucesso!\"}"));
 }
 
-// Reativa só um sensor (o outro continua medindo)
-void reativaSensor(char sensor) {
-  Stream &port = (sensor == 'A') ? (Stream &)Serial2 : (Stream &)Serial3;
+// Reativa só um sensor SEM PARAR O ARDUINO: cada etapa roda numa volta do loop e espera pelo relógio
+// (millis), nunca com delay(). Assim a leitura do outro laser e o log continuam normais.
+struct Reativacao { uint8_t passo; unsigned long proximoMs; };
+Reativacao reatA = {0, 0}, reatB = {0, 0};
+
+void iniciaReativacao(char sensor) {
+  Reativacao &r = (sensor == 'A') ? reatA : reatB;
   uint8_t &tent = (sensor == 'A') ? tentativasA : tentativasB;
-  int pino = (sensor == 'A') ? PIN_PWR_EN_1 : PIN_PWR_EN_2;
+  if (r.passo != 0) return;                 // já em andamento
   tent++;
-  if (tent > 3) {           // continua mudo: desliga e religa a alimentação dele
-    digitalWrite(pino, LOW); delay(300); watchdogReset(); digitalWrite(pino, HIGH); delay(150);
-    tent = 0;
+  OUT.print(F("REATIVA ")); OUT.print(sensor); OUT.print(F(" tentativa=")); OUT.println(tent);
+  r.passo = (tent > 3) ? 1 : 3;             // depois de 3 tentativas, religa a alimentação antes
+  if (tent > 3) tent = 0;
+  r.proximoMs = millis();
+}
+
+void andaReativacao(char sensor) {
+  Reativacao &r = (sensor == 'A') ? reatA : reatB;
+  if (r.passo == 0 || (long)(millis() - r.proximoMs) < 0) return;
+  Stream &port = (sensor == 'A') ? (Stream &)Serial2 : (Stream &)Serial3;
+  int pino = (sensor == 'A') ? PIN_PWR_EN_1 : PIN_PWR_EN_2;
+  unsigned long espera = 40;
+  switch (r.passo) {
+    case 1: digitalWrite(pino, LOW);  espera = 300; break;   // desliga a alimentação do sensor
+    case 2: digitalWrite(pino, HIGH); espera = 150; break;   // religa e espera ele subir
+    case 3: port.print("O\r\n"); break;                     // laser ligado
+    case 4: port.write(CMD_FREQ_100HZ, sizeof(CMD_FREQ_100HZ)); break;
+    case 5: port.write(CMD_CONTINUOUS, sizeof(CMD_CONTINUOUS)); break;
+    case 6: port.print("C\r\n"); r.passo = 0; return;       // modo contínuo: fim
   }
-  port.print("O\r\n"); delay(40);
-  port.write(CMD_FREQ_100HZ, sizeof(CMD_FREQ_100HZ)); delay(40);
-  port.write(CMD_CONTINUOUS, sizeof(CMD_CONTINUOUS)); delay(40);
-  port.print("C\r\n");
-  watchdogReset();
-  OUT.print(F("REATIVA ")); OUT.println(sensor);
+  r.passo++;
+  r.proximoMs = millis() + espera;
 }
 
 // Power Cycle (desliga e liga os pinos PWR_EN para reset físico dos sensores)
@@ -844,13 +861,15 @@ void loop() {
     digitalWrite(PIN_ALARM, LOW);
     if (trapState == IDLE) digitalWrite(PIN_LED_ONBOARD, LOW);
   }
-  // Sensor mudo (sem pacote): reativa, no máximo a cada 1,5 s
-  if (agoraMs - ultimoPacoteMsA > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsA > 1500) {
-    ultimaTentativaMsA = agoraMs; reativaSensor('A'); idxA = 0;
+  // Sensor mudo (sem pacote): reativa em etapas, sem parar o loop
+  if (agoraMs - ultimoPacoteMsA > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsA > INTERVALO_REATIVA_MS) {
+    ultimaTentativaMsA = agoraMs; iniciaReativacao('A'); idxA = 0;
   }
-  if (agoraMs - ultimoPacoteMsB > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsB > 1500) {
-    ultimaTentativaMsB = agoraMs; reativaSensor('B'); idxB = 0;
+  if (agoraMs - ultimoPacoteMsB > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsB > INTERVALO_REATIVA_MS) {
+    ultimaTentativaMsB = agoraMs; iniciaReativacao('B'); idxB = 0;
   }
+  andaReativacao('A');
+  andaReativacao('B');
   // Saída sem travar
   txq.pump();
 
