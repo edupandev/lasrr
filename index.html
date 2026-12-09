@@ -563,9 +563,9 @@
         <span>Filtro anti-ruído</span>
         <span><input type="number" id="cfgFilter" min="1" max="10" value="3" style="width: 90px;"> amostras</span>
       </label>
-      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Tempo entre a passagem e o envio de V+XXX.0 para a câmera fazer a foto">
-        <span>Atraso da foto (câmera)</span>
-        <span><input type="number" id="cfgCamDelay" step="50" min="0" max="10000" value="900" style="width: 90px;"> ms</span>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quantas linhas DIST (distância dos dois lasers) o Arduino imprime por segundo na porta de programação. 0 desliga (comando h)">
+        <span>Log de distâncias</span>
+        <span><input type="number" id="cfgLogHz" step="5" min="0" max="100" value="20" style="width: 90px;"> /s</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quanto o Sensor 2 demora a mais que o Sensor 1 para acusar o corte. Calculado pela calibração com a velocidade real; normalmente fica entre -5 e 5 ms.">
         <span>Correção de tempo do Sensor 2</span>
@@ -591,12 +591,6 @@
       </button>
       <button id="btnCfgSave" style="border-color: #1a7f37;" title="Envia os valores acima e grava na memória do Arduino (comando 's')">
         💾 Salvar no Arduino
-      </button>
-      <button id="btnCfgCamera" style="background: #238636; border-color: #2ea043; color: #fff; font-weight: 800; padding: 10px 18px; font-size: 0.95rem; box-shadow: 0 0 12px rgba(35, 134, 54, 0.4);" title="Grava tudo e liga o modo só câmera: o Arduino passa a enviar apenas V+XXX.0 e já começa assim ao ser religado (comando 'cs')">
-        📷 Salvar e iniciar: só dados para a câmera
-      </button>
-      <button id="btnCfgCameraOff" style="margin-left: auto; border-color: #cf222e; font-size: 0.78rem;" title="Desliga o modo só câmera e grava assim (comandos 'c0' + 's')">
-        ↩️ Desligar modo câmera
       </button>
     </div>
   </div>
@@ -927,8 +921,10 @@
     // Frequência Hz e Latência Teórica
     let rateCountA = 0, rateCountB = 0;
     setInterval(() => {
-      document.getElementById('rateA').innerText = `${rateCountA} Hz`;
-      document.getElementById('rateB').innerText = `${rateCountB} Hz`;
+      if (!writerDue) {   // com o Due, a taxa vem da linha STATUS do log
+        document.getElementById('rateA').innerText = `${rateCountA} Hz`;
+        document.getElementById('rateB').innerText = `${rateCountB} Hz`;
+      }
 
       const maxHz = Math.max(rateCountA, rateCountB);
       const latEl = document.getElementById('sampleLatencyEst');
@@ -1045,15 +1041,12 @@
         textEncoder.readable.pipeTo(portDue.writable).catch(() => {});
         writerDue = textEncoder.writable.getWriter();
 
-        // Abrir a porta reinicia o Due. Depois que ele sobe, sai do modo só câmera apenas enquanto
-        // configura (c0 não é gravado: ao religar, volta ao que estiver salvo) e lê a configuração salva.
+        // Abrir a porta reinicia o Due. Depois que ele sobe, lê a configuração salva.
         setCfgStatus('Conectado. Lendo a configuração salva no Arduino...', '#9a6700');
         initialSyncPending = true;
         setTimeout(async () => {
           // Pede a configuração salva; se o Arduino não responder, tenta de novo.
           for (let tentativa = 0; tentativa < 3 && initialSyncPending && writerDue; tentativa++) {
-            await sendDueCommand('c0');
-            await sleepMs(150);
             await sendDueCommand('k');
             await sleepMs(2500);
           }
@@ -1124,20 +1117,36 @@
     function handleDueLine(rawLine) {
       if (!rawLine) return;
 
-      // Modo só câmera: o Arduino envia apenas "V+075.0"
-      const cam = rawLine.match(/^V\+(\d{1,3})\.(\d)$/);
-      if (cam) {
-        const kmh = parseFloat(cam[1] + '.' + cam[2]);
-        speedNum.innerText = kmh.toFixed(0);
-        speedMs.innerText = (kmh / 3.6).toFixed(2);
-        directionBadge.innerText = '📷 Modo câmera';
-        logTerm('CAMERA', rawLine);
+      // LOG EM TEXTO do laser.ino (porta de programação)
+      if (rawLine.startsWith('DIST ')) {
+        const g = (k) => { const m = rawLine.match(new RegExp('\\b' + k + '=(\\S+)')); return m ? m[1] : null; };
+        const a = g('A'), b = g('B');
+        handleDuePayload({
+          type: 'TELEMETRY',
+          distA: a === '-' || a === null ? 0 : parseFloat(a), validA: a !== '-',
+          distB: b === '-' || b === null ? 0 : parseFloat(b), validB: b !== '-',
+          blockedA: g('cA') === '1', blockedB: g('cB') === '1',
+          trapState: g('st') || 'IDLE'
+        });
+        return;   // não enche o terminal
+      }
+      if (rawLine.startsWith('STATUS ')) {
+        const g = (k) => { const m = rawLine.match(new RegExp('\\b' + k + '=(\\d+)')); return m ? parseInt(m[1], 10) : null; };
+        const rA = g('hzA'), rB = g('hzB');
+        if (rA !== null) document.getElementById('rateA').innerText = `${rA} Hz`;
+        if (rB !== null) document.getElementById('rateB').innerText = `${rB} Hz`;
         return;
       }
-
-      if (!rawLine.startsWith('{"type":"TELEMETRY"')) {
-        logTerm('DUE', rawLine);
+      logTerm('DUE', rawLine);
+      let m;
+      if ((m = rawLine.match(/^PASSAGEM n=(\d+) (A->B|B->A) v=([\d.]+) km\/h dt=([\d.]+) ms ds=([\d.]+) m/))) {
+        const kmh = parseFloat(m[3]), dtMs = parseFloat(m[4]);
+        handleDuePayload({ type: 'PASS', id: parseInt(m[1], 10), dir: m[2], kmh, ms: kmh / 3.6, deltaMs: dtMs,
+          deltaUs: Math.round(dtMs * 1000), trapDist: parseFloat(m[5]), overspeed: rawLine.includes('ACIMA_DO_LIMITE') });
+        return;
       }
+      if ((m = rawLine.match(/^CORTE ([AB])/))) { handleDuePayload({ type: 'TRIGGER', sensor: m[1] }); return; }
+      if ((m = rawLine.match(/^DESCARTE (.*?)(?: v=([\d.]+) km\/h)?$/))) { handleDuePayload({ type: 'REJECT', reason: m[1], kmh: m[2] ? parseFloat(m[2]) : 0 }); return; }
 
       let jsonStr = null;
       if (rawLine.startsWith('{') && rawLine.endsWith('}')) {
@@ -1230,7 +1239,7 @@
       }
       else if (data.type === 'CONFIG') {
         if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
-        if (typeof data.cameraDelayMs === 'number' && cfgCamDelay) cfgCamDelay.value = data.cameraDelayMs;
+        if (typeof data.logHz === 'number' && cfgLogHz) cfgLogHz.value = data.logHz;
         if (typeof data.sensorLagMs === 'number' && cfgLag) cfgLag.value = data.sensorLagMs.toFixed(2);
         if (SENTIDO_CMD[data.sentido] && cfgSentido) cfgSentido.value = SENTIDO_CMD[data.sentido];
       }
@@ -1256,18 +1265,12 @@
         }
         applyConfigToFields(data);
         setCfgStatus(data.saved
-          ? (data.cameraOnly ? '💾 Configuração salva no Arduino · modo câmera ao ligar: LIGADO' : '💾 Configuração salva no Arduino · modo câmera ao ligar: desligado')
+          ? '💾 Configuração salva no Arduino'
           : '⚠️ Nada salvo no Arduino ainda (valores padrão)', data.saved ? '#1a7f37' : '#9a6700');
       }
       else if (data.type === 'SAVED') {
         if (data.ok === false) {
           setCfgStatus('❌ Erro ao gravar na memória do Arduino', '#cf222e');
-        } else if (data.quiet) {
-          setCfgStatus('🎯 Fundo capturado e salvo. O Arduino agora envia só a velocidade (V+XXX.0). Para ver tudo de novo: "Desligar modo câmera".', '#1a7f37');
-          playBeep(990, 0.15);
-        } else if (data.cameraOnly) {
-          setCfgStatus('📷 Salvo. Modo câmera ATIVO: o Arduino já está marcando e envia só V+XXX.0. Pode desconectar o computador.', '#1a7f37');
-          playBeep(990, 0.15);
         } else {
           setCfgStatus('💾 Configuração salva no Arduino', '#1a7f37');
         }
@@ -1281,7 +1284,7 @@
     const cfgTol = document.getElementById('cfgTol');
     const cfgFilter = document.getElementById('cfgFilter');
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
-    const cfgCamDelay = document.getElementById('cfgCamDelay');
+    const cfgLogHz = document.getElementById('cfgLogHz');
     const cfgLag = document.getElementById('cfgLag');
     const cfgSentido = document.getElementById('cfgSentido');
     const SENTIDO_CMD = { 'A->B': 'ab', 'B->A': 'ba', 'AMBOS': 'r0' };
@@ -1320,7 +1323,7 @@
       if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
-      if (typeof d.cameraDelayMs === 'number') cfgCamDelay.value = d.cameraDelayMs;
+      if (typeof d.logHz === 'number') cfgLogHz.value = d.logHz;
       if (typeof d.sensorLagMs === 'number') cfgLag.value = d.sensorLagMs.toFixed(2);
       if (SENTIDO_CMD[d.sentido]) cfgSentido.value = SENTIDO_CMD[d.sentido];
       updateCutoffs();
@@ -1339,8 +1342,8 @@
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
       const lag = parseFloat(cfgLag.value);
       if (lag > -100 && lag < 100) cmds.push('o' + lag.toFixed(2));
-      const camDelay = parseInt(cfgCamDelay.value, 10);
-      if (camDelay >= 0 && camDelay <= 10000) cmds.push('y' + camDelay);
+      const logHz = parseInt(cfgLogHz.value, 10);
+      if (logHz >= 0 && logHz <= 100) cmds.push('h' + logHz);
       cmds.push(cfgSentido.value);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
       applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
@@ -1361,18 +1364,6 @@
     document.getElementById('btnCfgSave').addEventListener('click', async () => {
       if (!requireDue()) return;
       if (!(await sendConfigFields())) return;
-      await sendDueCommand('s');
-    });
-    document.getElementById('btnCfgCamera').addEventListener('click', async () => {
-      if (!requireDue()) return;
-      if (!confirm('Gravar a configuração no Arduino e ligar o modo só câmera?\n\nO Arduino passa a enviar apenas V+XXX.0 e já começa assim toda vez que for ligado.')) return;
-      if (!(await sendConfigFields())) return;
-      await sendDueCommand('cs');
-    });
-    document.getElementById('btnCfgCameraOff').addEventListener('click', async () => {
-      if (!requireDue()) return;
-      await sendDueCommand('c0');
-      await sleepMs(150);
       await sendDueCommand('s');
     });
 

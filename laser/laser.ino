@@ -39,37 +39,22 @@
 
 DueFlashStorage flashStore;
 
-// Tipos usados como parâmetro de função ficam aqui no topo: a Arduino IDE declara as funções logo
-// no começo do arquivo, e o tipo precisa já existir nesse ponto.
-struct Passagem {
-  bool usado; char entrada; uint32_t tE0; uint32_t dtBruto; unsigned long enviarMs;
-  float kmhFrente; uint32_t dtFrente; bool overspeed;
-};
-
 // ===================== AJUSTES RÁPIDOS (mude aqui antes de gravar) =====================
 // Sentido que conta: 1 = só A->B (Sensor 1 depois Sensor 2), 2 = só B->A, 0 = os dois sentidos.
 // Também dá para trocar pela serial (ab / ba / r0) e salvar ('s'); o salvo na memória vale mais.
 #define SENTIDO_PADRAO 1
-// true: depois de capturar o fundo ('b') o Arduino salva tudo e passa a enviar SÓ a velocidade
-// (V+XXX.0). Para voltar a ver tudo: comando c0.
-#define SILENCIA_APOS_FUNDO true
 // ========================================================================================
 uint8_t sentido = SENTIDO_PADRAO;
 
-// ===================== SAÍDA PARA A CÂMERA =====================
-// Modo SÓ CÂMERA: quando true, a Porta de Programação envia APENAS "V+XXX.0"
-// (todas as outras mensagens/JSON/telemetria são silenciadas). Comandos: c = liga, c0 = desliga.
-bool cameraOnly = false;
-
-// Tempo entre a passagem e o envio da velocidade para a câmera fazer a foto (ms)
-unsigned long ATRASO_CAMERA_MS = 900;   // ajustável pelo index (comando y) e salvo no Arduino
-
-class NullPrint : public Print {
- public:
-  size_t write(uint8_t) { return 1; }
-  size_t write(const uint8_t *, size_t n) { return n; }
-};
-NullPrint nullOut;
+// ===================== SAÍDA: LOG NA PORTA DE PROGRAMAÇÃO =====================
+// Linhas de texto (115200 bps), fáceis de ler no Monitor Serial:
+//   DIST t=<ms> A=<m> B=<m> cA=<0/1> cB=<0/1> st=<IDLE|WAIT_B|WAIT_A>   (LOG_HZ vezes por segundo; "-" = sem eco)
+//   STATUS hzA=<leituras/s> hzB=<leituras/s> semEcoA=<n> semEcoB=<n>    (1 vez por segundo)
+//   CORTE A t=<µs>                                                        (frente do carro entrou no feixe)
+//   PASSAGEM n=<n> A->B v=<km/h> km/h dt=<ms> ms ds=<m> m [ACIMA_DO_LIMITE]
+//   DESCARTE <motivo>   /   TIMEOUT A   /   REATIVA A
+// A configuração continua em JSON ({"type":"CONFIG_ALL",...}) para o index.html.
+uint16_t logHz = 20;   // linhas DIST por segundo (h<n>: 0 = desliga, até 100); salvo no Arduino
 
 // Fila de saída SEM TRAVAR: o buffer de saída da serial do Due tem só 128 bytes. Escrevendo direto,
 // a telemetria (~190 caracteres) enchia o buffer e o Arduino ficava parado esperando; nesse tempo os
@@ -92,7 +77,7 @@ class TxQueue : public Print {
   void drain() { while (tail != head) pump(); Serial.flush(); }
 };
 TxQueue txq;
-#define OUT (*(cameraOnly ? (Print*)&nullOut : (Print*)&txq))
+#define OUT txq
 // ===============================================================
 
 // Definição de Pinos conforme seu circuito
@@ -148,8 +133,8 @@ struct SavedConfig {
   float bgDistB;
   float tolB;
   uint8_t filterSamplesRequired;
-  uint8_t cameraOnly;
-  uint16_t cameraDelayMs;
+  uint8_t reservado;   // era o modo câmera (removido)
+  uint16_t logHz;      // era o atraso da câmera
   float sensorLagMs;
   uint8_t sentido;     // LAS4: 0 = os dois, 1 = A->B, 2 = B->A
   uint32_t checksum;
@@ -181,8 +166,8 @@ bool loadConfig() {
     if (o.checksum != checksumBytes((const uint8_t *)&o, offsetof(SavedConfigV2, checksum))) return false;
     c.trapDistanceMeters = o.trapDistanceMeters; c.maxSpeedLimitKmH = o.maxSpeedLimitKmH;
     c.bgDistA = o.bgDistA; c.tolA = o.tolA; c.bgDistB = o.bgDistB; c.tolB = o.tolB;
-    c.filterSamplesRequired = o.filterSamplesRequired; c.cameraOnly = o.cameraOnly;
-    c.cameraDelayMs = (o.magic == CFG_MAGIC_V2) ? o.cameraDelayMs : (uint16_t)ATRASO_CAMERA_MS;
+    c.filterSamplesRequired = o.filterSamplesRequired; c.reservado = 0;
+    c.logHz = 20;
     c.sensorLagMs = 0.0f;
     c.sentido = SENTIDO_PADRAO;
     c.magic = CFG_MAGIC;
@@ -199,12 +184,11 @@ bool loadConfig() {
   if (!(bgDistA > 0.1f && bgDistA < 200.0f)) bgDistA = 4.00f;
   if (!(bgDistB > 0.1f && bgDistB < 200.0f)) bgDistB = 4.00f;
   filterSamplesRequired = c.filterSamplesRequired;
-  cameraOnly = c.cameraOnly != 0;
-  if (c.cameraDelayMs <= 10000) ATRASO_CAMERA_MS = c.cameraDelayMs;
+  logHz = (c.logHz <= 100) ? c.logHz : 20;   // valor antigo da câmera (ex.: 900 ms) volta ao padrão
   return true;
 }
 
-bool saveConfig(bool cameraFlag) {
+bool saveConfig() {
   SavedConfig c;
   memset(&c, 0, sizeof(c));
   c.magic = CFG_MAGIC;
@@ -213,8 +197,8 @@ bool saveConfig(bool cameraFlag) {
   c.bgDistA = bgDistA;  c.tolA = tolA;
   c.bgDistB = bgDistB;  c.tolB = tolB;
   c.filterSamplesRequired = filterSamplesRequired;
-  c.cameraOnly = cameraFlag ? 1 : 0;
-  c.cameraDelayMs = (uint16_t)ATRASO_CAMERA_MS;
+  c.reservado = 0;
+  c.logHz = logHz;
   c.sensorLagMs = sensorLagMs;
   c.sentido = sentido;
   c.checksum = configChecksum(c);
@@ -229,8 +213,7 @@ void printConfigJson(Print &out) {
   out.print(F(",\"bgB\":")); out.print(bgDistB, 3);
   out.print(F(",\"tolB\":")); out.print(tolB, 2);
   out.print(F(",\"filterSamples\":")); out.print(filterSamplesRequired);
-  out.print(F(",\"cameraOnly\":")); out.print(cameraOnly ? F("true") : F("false"));
-  out.print(F(",\"cameraDelayMs\":")); out.print(ATRASO_CAMERA_MS);
+  out.print(F(",\"logHz\":")); out.print(logHz);
   out.print(F(",\"sensorLagMs\":")); out.print(sensorLagMs, 2);
   out.print(F(",\"sentido\":\"")); out.print(sentido == 1 ? F("A->B") : sentido == 2 ? F("B->A") : F("AMBOS")); out.print('"');
   out.print(F(",\"saved\":")); out.print(configLoadedFromFlash ? F("true") : F("false"));
@@ -287,7 +270,7 @@ const unsigned long REARME_MS = 150;
 bool armado = true;
 unsigned long livresDesdeMs = 0;
 
-// Limites de velocidade aceita (fora disso é leitura falsa e não vai para a câmera)
+// Limites de velocidade aceita (fora disso é leitura falsa e é descartada)
 const float VEL_MIN_KMH = 3.0f;
 const float VEL_MAX_KMH = 250.0f;
 
@@ -378,7 +361,7 @@ void reativaSensor(char sensor) {
   port.write(CMD_CONTINUOUS, sizeof(CMD_CONTINUOUS)); delay(40);
   port.print("C\r\n");
   watchdogReset();
-  if (!cameraOnly) { OUT.print(F("{\"type\":\"WAKE\",\"sensor\":\"")); OUT.print(sensor); OUT.println(F("\"}")); }
+  OUT.print(F("REATIVA ")); OUT.println(sensor);
 }
 
 // Power Cycle (desliga e liga os pinos PWR_EN para reset físico dos sensores)
@@ -393,79 +376,26 @@ void powerCycleSensors() {
   wakeSensors();
 }
 
-// Envia a velocidade pela Porta de Programação no formato "V+075.0\r\n"
-void enviaVelocidade(int velocidade) {
-  if (velocidade < 0) velocidade = 0;
-  if (velocidade > 999) velocidade = 999;
-  char mensagem[12];
-  sprintf(mensagem, "V+%03d.0\r\n", velocidade);
-  if (cameraOnly) Serial.print(mensagem);
-  else txq.print(mensagem);
-}
 
-// Envios agendados: a velocidade sai ATRASO_CAMERA_MS depois da passagem sem usar delay()
-// (com delay() o Arduino pararia de ler os sensores e perderia o carro seguinte).
-struct EnvioCamera { bool usado; unsigned long horaMillis; int velocidade; };
-EnvioCamera enviosCamera[6];
 
-void agendaVelocidade(int velocidade) {
-  for (auto &e : enviosCamera) {
-    if (!e.usado) { e.usado = true; e.horaMillis = millis() + ATRASO_CAMERA_MS; e.velocidade = velocidade; return; }
-  }
-  enviaVelocidade(velocidade);  // fila cheia: envia na hora
-}
-
-void processaEnviosCamera() {
-  unsigned long agora = millis();
-  for (auto &e : enviosCamera) {
-    if (e.usado && (long)(agora - e.horaMillis) >= 0) { e.usado = false; enviaVelocidade(e.velocidade); }
-  }
-}
 
 char passEntrada = 'A';
 uint32_t passE0 = 0, passX0 = 0;
 
 void rejeita(const __FlashStringHelper *motivo, float kmh) {
-  if (cameraOnly) return;
-  OUT.print(F("{\"type\":\"REJECT\",\"reason\":\"")); OUT.print(motivo);
-  OUT.print(F("\",\"kmh\":")); OUT.print(kmh, 1); OUT.println(F("}"));
+  OUT.print(F("DESCARTE ")); OUT.print(motivo);
+  if (kmh > 0.0f) { OUT.print(F(" v=")); OUT.print(kmh, 1); OUT.print(F(" km/h")); }
+  OUT.println();
 }
 
-// Passagens aguardando o envio para a câmera (ATRASO_CAMERA_MS depois da passagem)
-Passagem passagens[4];
+
 
 float kmhDe(uint32_t dtCorrigidoUs) { return trapDistanceMeters / ((float)dtCorrigidoUs / 1000000.0f) * 3.6f; }
 
-void emitePassagem(Passagem &p) {
-  // Velocidade = Δs / (entrada no feixe de saída − entrada no feixe de entrada), já com a correção de tempo
-  float kmh = p.kmhFrente;
-  uint32_t dt = p.dtFrente;
-  if (!cameraOnly) {
-    OUT.print(F("{\"type\":\"PASS\",\"id\":")); OUT.print(passCounter);
-    OUT.print(F(",\"kmh\":")); OUT.print(kmh, 2);
-    OUT.print(F(",\"ms\":")); OUT.print(kmh / 3.6f, 2);
-    OUT.print(F(",\"deltaMs\":")); OUT.print((float)dt / 1000.0f, 3);
-    OUT.print(F(",\"deltaUs\":")); OUT.print((unsigned long)dt);
-    OUT.print(F(",\"trapDist\":")); OUT.print(trapDistanceMeters, 3);
-    OUT.print(F(",\"dir\":\"")); OUT.print(p.entrada == 'A' ? F("A->B") : F("B->A"));
-    OUT.print(F("\",\"overspeed\":")); OUT.print(p.overspeed ? F("true") : F("false"));
-    OUT.print(F(",\"trigDistA\":")); OUT.print(trigDistA, 2);
-    OUT.print(F(",\"trigDistB\":")); OUT.print(trigDistB, 2);
-    OUT.println(F("}"));
-  }
-  enviaVelocidade((int)(kmh + 0.5f));
-}
-
-void processaPassagens() {
-  unsigned long agora = millis();
-  for (auto &p : passagens) {
-    if (p.usado && (long)(agora - p.enviarMs) >= 0) { p.usado = false; emitePassagem(p); return; }   // uma por volta do loop
-  }
-}
-
-// Finaliza a passagem quando o segundo feixe é acionado: valida pelo 1º corte e agenda o envio
+// Finaliza a passagem quando a frente do carro entra no segundo feixe:
+// velocidade = Δs ÷ (entrada no feixe de saída − entrada no feixe de entrada), já com a correção de tempo
 void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *dirDescription) {
-  (void)dirCode; (void)dirDescription;
+  (void)dirDescription;
   if (deltaMicros == 0) return;
   float speed_km_h = kmhDe(deltaMicros);
   if (speed_km_h < VEL_MIN_KMH || speed_km_h > VEL_MAX_KMH) { rejeita(F("velocidade fora do limite"), speed_km_h); return; }
@@ -478,17 +408,14 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
     digitalWrite(PIN_LED_ONBOARD, HIGH);
     alarmeAteMs = millis() + 120;   // desliga no loop, sem parar a leitura dos sensores
   }
-  Passagem *slot = nullptr;
-  for (auto &p : passagens) if (!p.usado) { slot = &p; break; }
-  if (!slot) { enviaVelocidade((int)(speed_km_h + 0.5f)); return; }   // fila cheia: manda o do 1º corte
-  slot->usado = true;
-  slot->entrada = passEntrada;
-  slot->tE0 = passE0;
-  slot->dtBruto = passX0 - passE0;
-  slot->dtFrente = deltaMicros;
-  slot->kmhFrente = speed_km_h;
-  slot->overspeed = overspeed;
-  slot->enviarMs = millis() + ATRASO_CAMERA_MS;
+  OUT.print(F("PASSAGEM n=")); OUT.print(passCounter);
+  OUT.print(' '); OUT.print(dirCode);
+  OUT.print(F(" v=")); OUT.print(speed_km_h, 2);
+  OUT.print(F(" km/h dt=")); OUT.print((float)deltaMicros / 1000.0f, 3);
+  OUT.print(F(" ms ds=")); OUT.print(trapDistanceMeters, 3);
+  OUT.print(F(" m"));
+  if (overspeed) OUT.print(F(" ACIMA_DO_LIMITE"));
+  OUT.println();
 }
 
 // Fim de uma passagem (medida ou descartada): espera os dois feixes liberarem antes de medir de novo
@@ -515,10 +442,7 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
   if (trapState == IDLE) {
     if (sensor == 'A') { trapState = WAITING_B; triggerMicrosA = instantMicros; }
     else               { trapState = WAITING_A; triggerMicrosB = instantMicros; }
-    if (!cameraOnly) {
-      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"")); OUT.print(sensor);
-      OUT.print(F("\",\"micros\":")); OUT.print(instantMicros); OUT.println(F("}"));
-    }
+    OUT.print(F("CORTE ")); OUT.print(sensor); OUT.print(F(" t=")); OUT.println(instantMicros);
   } else if (trapState == WAITING_B && sensor == 'B') {
     // Ida (1->2): desconta o atraso do Sensor 2 em relação ao Sensor 1
     long corrigido = (long)(instantMicros - triggerMicrosA) - (long)(sensorLagMs * 1000.0f);
@@ -551,7 +475,7 @@ void onSensorCleared(char sensor, unsigned long instantMicros) {
   // pássaro). Cancela sem medir e continua armado para o carro de verdade.
   if ((trapState == WAITING_B && sensor == 'A') || (trapState == WAITING_A && sensor == 'B')) {
     trapState = IDLE;
-    if (!cameraOnly) OUT.println(F("{\"type\":\"REJECT\",\"reason\":\"corte curto no feixe de entrada (nao era carro)\",\"kmh\":0}"));
+    OUT.println(F("DESCARTE corte curto no feixe de entrada (nao era carro)"));
   }
 
   if (!isBlockedA && !isBlockedB) {
@@ -731,14 +655,10 @@ void processSerialCommands() {
       OUT.print(F(",\"tolB\":"));
       OUT.print(tolB, 2);
       OUT.println(F("}"));
-      if (SILENCIA_APOS_FUNDO && !cameraOnly) {
-        // Fundo capturado: grava tudo e passa a mandar só a velocidade (V+XXX.0). c0 volta ao normal.
-        bool ok = saveConfig(true);
-        if (ok) configLoadedFromFlash = true;
-        OUT.print(F("{\"type\":\"SAVED\",\"cameraOnly\":true,\"quiet\":true,\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
-        txq.drain();
-        cameraOnly = true;
-      }
+      // grava o fundo capturado (vale também depois de religar)
+      bool ok = saveConfig();
+      if (ok) configLoadedFromFlash = true;
+      OUT.print(F("{\"type\":\"SAVED\",\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
     }
     // Sentido: ab = só A->B, ba = só B->A, r0 = os dois
     else if (cmd.equalsIgnoreCase("ab") || cmd.equalsIgnoreCase("ba") || cmd.equalsIgnoreCase("r0")) {
@@ -789,20 +709,12 @@ void processSerialCommands() {
       OUT.println(F("{\"type\":\"CONFIG\",\"passCounter\":0}"));
     }
     // Ajuda (Comando '?')
-    // Salvar (s), salvar e ligar modo câmera (cs), ler (k), apagar (x)
+    // Salvar (s), ler (k), apagar (x)
     else if (cmd.equalsIgnoreCase("s")) {
-      bool ok = saveConfig(cameraOnly);
+      bool ok = saveConfig();
       if (ok) configLoadedFromFlash = true;
       OUT.println(ok ? F("[DUE] Configuração salva na memória do Arduino.") : F("[DUE] ERRO ao gravar a flash."));
-      OUT.print(F("{\"type\":\"SAVED\",\"cameraOnly\":")); OUT.print(cameraOnly ? F("true") : F("false"));
-      OUT.print(F(",\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
-    }
-    else if (cmd.equalsIgnoreCase("cs")) {
-      bool ok = saveConfig(true);
-      if (ok) configLoadedFromFlash = true;
-      OUT.print(F("{\"type\":\"SAVED\",\"cameraOnly\":true,\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
-      txq.drain();
-      cameraOnly = true;
+      OUT.print(F("{\"type\":\"SAVED\",\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
     }
     else if (cmd.equalsIgnoreCase("k")) {
       printConfigJson(OUT);
@@ -827,7 +739,7 @@ void processSerialCommands() {
         OUT.print(F(",\"tolB\":")); OUT.print(tolB, 2); OUT.println(F("}"));
       }
     }
-    // Limite do alarme (l<km/h>) e atraso da foto (y<ms>)
+    // Limite do alarme (l<km/h>)
     else if (cmd.startsWith("l") || cmd.startsWith("L")) {
       float v = cmd.substring(1).toFloat();
       if (v > 0.0f && v < 1000.0f) {
@@ -843,25 +755,17 @@ void processSerialCommands() {
         OUT.print(F("{\"type\":\"CONFIG\",\"sensorLagMs\":")); OUT.print(sensorLagMs, 2); OUT.println(F("}"));
       }
     }
-    else if (cmd.startsWith("y") || cmd.startsWith("Y")) {
+    // Linhas de log de distância por segundo (h<n>: 0 = desliga, até 100)
+    else if ((cmd.startsWith("h") || cmd.startsWith("H")) && cmd.length() > 1 && isdigit(cmd.charAt(1))) {   // "help" não entra aqui
       long v = cmd.substring(1).toInt();
-      if (v >= 0 && v <= 10000) {
-        ATRASO_CAMERA_MS = (unsigned long)v;
-        OUT.print(F("{\"type\":\"CONFIG\",\"cameraDelayMs\":")); OUT.print(ATRASO_CAMERA_MS); OUT.println(F("}"));
+      if (v >= 0 && v <= 100) {
+        logHz = (uint16_t)v;
+        OUT.print(F("{\"type\":\"CONFIG\",\"logHz\":")); OUT.print(logHz); OUT.println(F("}"));
       }
-    }
-    // Modo só câmera (c = liga, c0 = desliga)
-    else if (cmd.equalsIgnoreCase("c") || cmd.equalsIgnoreCase("c1")) {
-      cameraOnly = true;
-    }
-    else if (cmd.equalsIgnoreCase("c0")) {
-      cameraOnly = false;
-      OUT.println(F("[DUE] Modo só câmera DESLIGADO (até religar; para gravar assim, envie 's')."));
-      printConfigJson(OUT);
     }
     else if (cmd.equals("?") || cmd.equalsIgnoreCase("help")) {
       OUT.println(F("\n--- COMANDOS DISPONÍVEIS NO ARDUINO DUE ---"));
-      OUT.println(F("  b        -> Captura o fundo; salva e passa a enviar só a velocidade"));
+      OUT.println(F("  b        -> Captura o fundo e salva"));
       OUT.println(F("  ab / ba / r0 -> Sentido: só A->B / só B->A / os dois"));
       OUT.println(F("  d<valor> -> Ajusta distância física entre sensores (ex: d0.50)"));
       OUT.println(F("  t<valor> -> Ajusta tolerância do feixe em metros (ex: t0.50)"));
@@ -871,13 +775,11 @@ void processSerialCommands() {
       OUT.println(F("  z        -> Zera o contador de passagens"));
       OUT.println(F("  ga<m> / gb<m> / g<m> -> Fundo do Sensor 1 / 2 / ambos (ex: ga4.20)"));
       OUT.println(F("  l<km/h>  -> Limite do alarme (ex: l60)"));
-      OUT.println(F("  y<ms>    -> Atraso do envio para a câmera (ex: y900)"));
+      OUT.println(F("  h<n>     -> Linhas DIST por segundo no log (0 = desliga, ate 100; ex: h20)"));
       OUT.println(F("  o<ms>    -> Correção de tempo do Sensor 2 (ex: o2.5; calculada pelo index)"));
       OUT.println(F("  s        -> Salva a configuração na memória do Arduino"));
-      OUT.println(F("  cs       -> Salva e liga o modo só câmera (já começa assim ao religar)"));
       OUT.println(F("  k        -> Mostra a configuração atual (JSON)"));
       OUT.println(F("  x        -> Apaga a configuração salva"));
-      OUT.println(F("  c / c0   -> Liga / desliga o modo só câmera até religar"));
       OUT.println(F("-------------------------------------------\n"));
     }
   }
@@ -887,7 +789,7 @@ void setup() {
   // Inicializa a Porta de Programação do Arduino Due (Pinos 0 e 1 via ATmega16U2)
   Serial.begin(115200);
 
-  // Carrega a configuração salva (fundo, Δs, tolerância, filtro, limite, atraso, modo câmera)
+  // Carrega a configuração salva (fundo, Δs, tolerância, filtro, limite, sentido, log)
   configLoadedFromFlash = loadConfig();
 
   // 1. Configura os pinos de alimentação D2 (Sensor 1) e D3 (Sensor 2)
@@ -910,7 +812,7 @@ void setup() {
   OUT.println(F("\n[DUE] Velocímetro laser PTFH (Arduino Due). Comandos: ?"));
   OUT.println(configLoadedFromFlash ? F("Configuração: carregada da memória do Arduino")
                                     : F("Configuração: padrão (nada salvo ainda)"));
-  if (!cameraOnly) printConfigJson(OUT);
+  printConfigJson(OUT);
 
   // Inicializa as UARTs de Hardware conforme seu circuito
   // Sensor 1: Serial2 (Pino 17 RX2, Pino 16 TX2)
@@ -949,10 +851,8 @@ void loop() {
   if (agoraMs - ultimoPacoteMsB > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsB > 1500) {
     ultimaTentativaMsB = agoraMs; reativaSensor('B'); idxB = 0;
   }
-  // Saída sem travar e envio para a câmera das velocidades cujo atraso já passou
+  // Saída sem travar
   txq.pump();
-  processaEnviosCamera();
-  processaPassagens();
 
   // Limpa dados velhos acumulados nos buffers dos lasers (só com a medição parada)
   limpaBufferAtrasado(Serial2, idxA, countBlockedA);
@@ -977,15 +877,12 @@ void loop() {
 
   // 4. Watchdog de Timeout de Passagem Incompleta (5 segundos)
   if (trapState == WAITING_B && (micros() - triggerMicrosA > timeoutMicros)) {
-    if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
+    OUT.println(F("TIMEOUT A"));
     encerraPassagem();
   } else if (trapState == WAITING_A && (micros() - triggerMicrosB > timeoutMicros)) {
-    if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
+    OUT.println(F("TIMEOUT B"));
     encerraPassagem();
   }
-
-  // Modo silencioso / só câmera: pula taxa e telemetria (nem monta o texto)
-  if (cameraOnly) return;
 
   // 5. Cálculo de Taxa de Amostragem (Hz) a cada 1 segundo
   unsigned long nowMs = millis();
@@ -995,32 +892,22 @@ void loop() {
     rateB_Hz = (float)packetCountB / elapsedSec;
     packetCountA = 0;
     packetCountB = 0;
-    lastRateCalcMillis = nowMs;
+    lastRateCalcMillis = nowMs;    if (logHz > 0) {
+      OUT.print(F("STATUS hzA=")); OUT.print((int)rateA_Hz);
+      OUT.print(F(" hzB=")); OUT.print((int)rateB_Hz);
+      OUT.print(F(" semEcoA=")); OUT.print(semEcoA);
+      OUT.print(F(" semEcoB=")); OUT.println(semEcoB);
+    }
   }
 
-  // 6. Telemetria Contínua para a Interface Web (20 vezes por segundo, pela fila: não trava a medição)
-  if (nowMs - lastTelemetryMillis >= 50UL) {
+  // 6. Log de distâncias (logHz linhas por segundo, pela fila: não trava a medição)
+  if (logHz > 0 && nowMs - lastTelemetryMillis >= 1000UL / logHz) {
     lastTelemetryMillis = nowMs;
-    OUT.print(F("{\"type\":\"TELEMETRY\",\"distA\":"));
-    OUT.print(currentDistA, 2);
-    OUT.print(F(",\"distB\":"));
-    OUT.print(currentDistB, 2);
-    OUT.print(F(",\"validA\":"));
-    OUT.print(currentValidA ? F("true") : F("false"));
-    OUT.print(F(",\"validB\":"));
-    OUT.print(currentValidB ? F("true") : F("false"));
-    OUT.print(F(",\"blockedA\":"));
-    OUT.print(isBlockedA ? F("true") : F("false"));
-    OUT.print(F(",\"blockedB\":"));
-    OUT.print(isBlockedB ? F("true") : F("false"));
-    OUT.print(F(",\"rateA\":"));
-    OUT.print((int)rateA_Hz);
-    OUT.print(F(",\"rateB\":"));
-    OUT.print((int)rateB_Hz);
-    OUT.print(F(",\"semEcoA\":")); OUT.print(semEcoA);
-    OUT.print(F(",\"semEcoB\":")); OUT.print(semEcoB);
-    OUT.print(F(",\"trapState\":\""));
-    OUT.print((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
-    OUT.println(F("\"}"));
+    OUT.print(F("DIST t=")); OUT.print(nowMs);
+    OUT.print(F(" A=")); if (currentValidA) OUT.print(currentDistA, 2); else OUT.print('-');
+    OUT.print(F(" B=")); if (currentValidB) OUT.print(currentDistB, 2); else OUT.print('-');
+    OUT.print(F(" cA=")); OUT.print(isBlockedA ? '1' : '0');
+    OUT.print(F(" cB=")); OUT.print(isBlockedB ? '1' : '0');
+    OUT.print(F(" st=")); OUT.println((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
   }
 }
