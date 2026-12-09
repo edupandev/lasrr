@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Velocímetro Laser de Barreira Dupla - Meskernel PTFH</title>
+  <title>Velocímetro Laser - Tempo de Permanência</title>
   <style>
     :root {
       --bg-main: #f6f8fa;
@@ -487,11 +487,11 @@
 
     <div class="speed-stats-box">
       <div class="stat-line">
-        <span style="color: var(--text-muted);">Tempo de Trânsito (Δt):</span>
+        <span style="color: var(--text-muted);">Tempo de Permanência:</span>
         <span id="deltaTDisplay" class="stat-bold">--- ms</span>
       </div>
       <div class="stat-line">
-        <span style="color: var(--text-muted);">Sentido:</span>
+        <span style="color: var(--text-muted);">Sensores usados:</span>
         <span id="directionBadge" class="direction-badge">Aguardando passagem</span>
       </div>
       <div class="stat-line">
@@ -536,24 +536,32 @@
       <div>
         <div class="sec-title">Configuração</div>
         <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
-          1) Conecte o Due &nbsp;2) Ajuste o fundo e a distância &nbsp;3) Salve. Tudo fica gravado no Arduino e vale mesmo depois de desligar.
+          1) Conecte o Due &nbsp;2) Escolha os sensores, o fundo e o comprimento de referência &nbsp;3) Salve. Fica gravado no Arduino.
         </div>
       </div>
       <span id="cfgStatus" style="font-size: 0.8rem; font-weight: 700; color: #57606a;">Arduino não conectado</span>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; font-size: 0.84rem;">
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Define se calcula a velocidade usando a média do tempo de permanência dos dois sensores ou só um deles (comandos m0 / m1 / m2)">
+        <span>Sensores na medição</span>
+        <span><select id="cfgModo" style="width: 140px;">
+          <option value="m0">Média (A e B)</option>
+          <option value="m1">Só Sensor A</option>
+          <option value="m2">Só Sensor B</option>
+        </select></span>
+      </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Comprimento do carro ou objeto usado na conta: velocidade = comprimento ÷ tempo de permanência (comando c ou d)">
+        <span>Comprimento de referência</span>
+        <span><input type="number" id="cfgLength" step="0.05" min="0.05" max="99" value="4.20" style="width: 90px;"> m</span>
+      </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-        <span style="color: var(--sensor-a-color); font-weight: 700;">Fundo Sensor 1</span>
+        <span style="color: var(--sensor-a-color); font-weight: 700;">Fundo Sensor A</span>
         <span><input type="number" id="cfgBgA" step="0.01" min="0.1" value="4.00" style="width: 90px;"> m</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-        <span style="color: var(--sensor-b-color); font-weight: 700;">Fundo Sensor 2</span>
+        <span style="color: var(--sensor-b-color); font-weight: 700;">Fundo Sensor B</span>
         <span><input type="number" id="cfgBgB" step="0.01" min="0.1" value="4.00" style="width: 90px;"> m</span>
-      </label>
-      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-        <span>Distância entre sensores (Δs)</span>
-        <span><input type="number" id="cfgTrap" step="0.1" min="0.1" value="50.0" style="width: 90px;"> cm</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Tolerância do corte</span>
@@ -561,19 +569,7 @@
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Filtro anti-ruído</span>
-        <span><input type="number" id="cfgFilter" min="1" max="10" value="3" style="width: 90px;"> amostras</span>
-      </label>
-      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quanto o Sensor 2 demora a mais que o Sensor 1 para acusar o corte. Calculado pela calibração com a velocidade real; normalmente fica entre -5 e 5 ms.">
-        <span>Correção de tempo do Sensor 2</span>
-        <span><input type="number" id="cfgLag" step="0.1" min="-99" max="99" value="0.0" style="width: 90px;"> ms</span>
-      </label>
-      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Só conta carros nesse sentido; o outro sentido é ignorado (comandos ab / ba / r0)">
-        <span>Sentido da marcação</span>
-        <span><select id="cfgSentido" style="width: 110px;">
-          <option value="ab">A → B</option>
-          <option value="ba">B → A</option>
-          <option value="r0">Os dois</option>
-        </select></span>
+        <span><input type="number" id="cfgFilter" min="1" max="15" value="3" style="width: 90px;"> amostras</span>
       </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Limite do alarme</span>
@@ -582,7 +578,7 @@
     </div>
 
     <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center;">
-      <button id="btnCfgCapture" style="border-color: #388bfd;" title="Lê as distâncias atuais dos dois sensores e usa como fundo (comando 'b')">
+      <button id="btnCfgCapture" style="border-color: #388bfd;" title="Lê as distâncias atuais dos sensores e usa como fundo (comando 'b')">
         🎯 Capturar fundo agora
       </button>
       <button id="btnCfgSave" style="border-color: #1a7f37;" title="Envia os valores acima e grava na memória do Arduino (comando 's')">
@@ -608,10 +604,10 @@
     <div id="calibrationBanner" style="display: none; background: #f6f8fa; border: 1px solid #388bfd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.8rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
       <div style="flex: 1; min-width: 250px;">
         <span style="color: #0969da; font-weight: 700;">🎯 Assistente de Calibração:</span>
-        <span id="calibStatsText" style="color: #1f2328; margin-left: 6px;">Digite a velocidade real do carro na tabela para ver a sugestão de ajuste...</span>
+        <span id="calibStatsText" style="color: #1f2328; margin-left: 6px;">Digite a velocidade real do carro na tabela para ajustar o comprimento de referência...</span>
       </div>
       <button id="btnApplyCalib" style="background: #238636; border-color: #2ea043; color: #fff; font-size: 0.75rem; padding: 5px 12px; font-weight: 700; border-radius: 6px;">
-        🎯 Aplicar Ajuste Calibrado em Δs
+        🎯 Aplicar Comprimento Calibrado
       </button>
     </div>
 
@@ -623,18 +619,18 @@
             <th style="width: 105px;">Horário</th>
             <th style="width: 110px;">Vel. Medida</th>
             <th style="width: 145px; background: rgba(56, 139, 253, 0.15); color: #0969da;">🚗 Vel. Real (Carro)</th>
-            <th style="width: 145px; background: rgba(56, 139, 253, 0.08);">Diferença / Ajuste</th>
+            <th style="width: 155px; background: rgba(56, 139, 253, 0.08);">Diferença / Ajuste</th>
             <th style="width: 75px;">m/s</th>
-            <th style="width: 95px;">Tempo (Δt)</th>
-            <th style="width: 85px;">Δs</th>
-            <th style="width: 110px;">Sentido</th>
+            <th style="width: 135px;">Permanência</th>
+            <th style="width: 85px;">Comp. ref.</th>
+            <th style="width: 105px;">Sensores</th>
             <th>Status</th>
           </tr>
         </thead>
         <tbody id="historyBody">
           <tr>
             <td colspan="10" style="text-align: center; color: var(--text-muted); padding: 18px;">
-              Nenhuma passagem registrada ainda. Conecte os dois sensores e passe o carro pelos feixes.
+              Nenhuma passagem registrada ainda. Conecte o Arduino (ou use a simulação) e passe o objeto pelo feixe.
             </td>
           </tr>
         </tbody>
@@ -665,8 +661,8 @@
       <button id="btnDueWake" style="padding: 4px 10px; font-size: 0.76rem; border-color: #9a6700;" title="Envia comando 'w' para o Due acordar os dois sensores laser">
         🚀 Acordar Sensores ('w')
       </button>
-      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #1a7f37;" title="Envia comando 'd' com a distância Δs atual para a memória do Due">
-        📏 Enviar Δs para o Due ('d')
+      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #1a7f37;" title="Envia comando 'c' com o comprimento de referência atual para o Due">
+        📏 Enviar Comprimento para o Due ('c')
       </button>
       <button id="btnDueZero" style="padding: 4px 10px; font-size: 0.76rem; border-color: #cf222e;" title="Envia comando 'z' para zerar o contador interno do Due">
         🔄 Zerar Contador ('z')
@@ -734,16 +730,15 @@
     </div>
   </div>
     <div class="trap-config-box">
-      <div class="trap-config-title">Configuração da Armadilha Óptica</div>
+      <div class="trap-config-title">Parâmetros de Permanência</div>
 
       <div class="config-field-row">
-        <label for="trapDistanceInput" title="Distância física medida entre o Feixe A e o Feixe B (sem valor mínimo)">
-          <strong>Distância entre Sensores (Δs):</strong>
+        <label for="trapDistanceInput" title="Comprimento do veículo/objeto em metros usado na conta: velocidade = comprimento ÷ permanência">
+          <strong>Comprimento de Referência:</strong>
         </label>
         <div style="display: flex; align-items: center; gap: 4px;">
-          <!-- SEM LIMITE MÍNIMO -->
-          <input type="number" id="trapDistanceInput" step="0.1" min="0.1" value="50.0">
-          <span style="color: var(--text-muted);">cm</span>
+          <input type="number" id="trapDistanceInput" step="0.05" min="0.05" max="99" value="4.20">
+          <span style="color: var(--text-muted);">m</span>
         </div>
       </div>
 
@@ -756,7 +751,7 @@
       </div>
 
       <div class="config-field-row">
-        <label for="timeoutInput">Timeout de Passagem:</label>
+        <label for="timeoutInput">Tempo Máximo de Permanência:</label>
         <div style="display: flex; align-items: center; gap: 4px;">
           <input type="number" id="timeoutInput" step="0.5" min="0.5" value="5.0">
           <span style="color: var(--text-muted);">s</span>
@@ -764,7 +759,7 @@
       </div>
 
       <div class="config-field-row">
-        <label for="filterSamplesInput" title="Número de amostras consecutivas para confirmar corte real (elimina ruído sem perder o instante de entrada)">
+        <label for="filterSamplesInput" title="Número de amostras consecutivas para confirmar entrada e saída no feixe">
           <strong>Filtro Anti-Falso Disparo:</strong>
         </label>
         <div style="display: flex; align-items: center; gap: 4px;">
@@ -1191,12 +1186,17 @@
         if (typeof data.rateA === 'number') document.getElementById('rateA').innerText = `${data.rateA} Hz`;
         if (typeof data.rateB === 'number') document.getElementById('rateB').innerText = `${data.rateB} Hz`;
 
-        if (data.trapState === 'IDLE') {
+        const st = data.state || data.trapState || 'IDLE';
+        if (st === 'IDLE') {
           if (directionBadge.innerText.startsWith('⚡')) directionBadge.innerText = 'Aguardando passagem';
-        } else if (data.trapState === 'WAIT_B') {
-          directionBadge.innerText = '⚡ Feixe A Cortado! Aguardando Feixe B...';
-        } else if (data.trapState === 'WAIT_A') {
-          directionBadge.innerText = '⚡ Feixe B Cortado! Aguardando Feixe A...';
+        } else if (st === 'MEAS_AB') {
+          directionBadge.innerText = '⚡ Medindo permanência nos Sensores A e B...';
+        } else if (st === 'MEAS_A') {
+          directionBadge.innerText = '⚡ Medindo permanência no Sensor A...';
+        } else if (st === 'MEAS_B') {
+          directionBadge.innerText = '⚡ Medindo permanência no Sensor B...';
+        } else if (st === 'WAIT_PAIR') {
+          directionBadge.innerText = '⚡ Aguardando 2º sensor para média...';
         }
 
         drawDualChart();
@@ -1204,24 +1204,22 @@
       }
       else if (data.type === 'TRIGGER') {
         playBeep(750, 0.04);
-        if (data.sensor === 'A') {
-          directionBadge.innerText = '⚡ Feixe A Cortado! Cronometrando no Due...';
-        } else {
-          directionBadge.innerText = '⚡ Feixe B Cortado! Cronometrando no Due...';
-        }
+        directionBadge.innerText = `⚡ Medindo permanência no Sensor ${data.sensor}...`;
       }
       else if (data.type === 'PASS') {
-        const dirStr = (data.dir === 'A->B') ? 'A ➔ B (Ida)' : 'B ➔ A (Volta)';
+        const srcCode = data.source || data.dir || 'A+B';
+        const srcLabel = (srcCode === 'A+B') ? 'Média A e B' : (srcCode === 'A') ? 'Só Sensor A' : (srcCode === 'B') ? 'Só Sensor B' : srcCode;
         processSpeedResult({
           id: data.id,
           kmh: data.kmh,
           ms: data.ms,
           deltaMs: data.deltaMs,
           deltaUs: data.deltaUs,
-          trapDist: data.trapDist,
-          dir: dirStr,
-          overspeed: data.overspeed,
-          estLengthM: data.estLengthM
+          dwellMsA: typeof data.dwellMsA === 'number' ? data.dwellMsA : 0,
+          dwellMsB: typeof data.dwellMsB === 'number' ? data.dwellMsB : 0,
+          vehicleLength: typeof data.vehicleLength === 'number' ? data.vehicleLength : (data.trapDist || getVehicleLengthM()),
+          source: srcLabel,
+          overspeed: data.overspeed
         });
         sendTelemetry('PASS_DUE', data);
       }
@@ -1234,25 +1232,25 @@
         updateCutoffs();
       }
       else if (data.type === 'CONFIG') {
-        if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
-        if (typeof data.sensorLagMs === 'number' && cfgLag) cfgLag.value = data.sensorLagMs.toFixed(2);
-        if (SENTIDO_CMD[data.sentido] && cfgSentido) cfgSentido.value = SENTIDO_CMD[data.sentido];
+        if (typeof data.vehicleLength === 'number') setVehicleLengthM(data.vehicleLength);
+        else if (typeof data.trapDist === 'number') setVehicleLengthM(data.trapDist);
+        if (typeof data.sensorMode === 'number' && cfgModo) cfgModo.value = 'm' + data.sensorMode;
       }
       else if (data.type === 'CONFIG_ALL') {
         const firstAfterConnect = initialSyncPending;
         initialSyncPending = false;
         if (firstAfterConnect && !data.saved) {
-          // Nada salvo no Arduino: faz como a versão antiga e manda os valores da página
-          // (inclusive o Δs ajustado pela calibração), em vez de trocá-los pelos padrões do Arduino.
-          const trapD = getTrapM();
+          const vLen = getVehicleLengthM();
           const tol = parseFloat(tolAInput.value) || 0.50;
           const filter = parseInt(filterInput ? filterInput.value : 3) || 3;
+          const modeCmd = cfgModo ? cfgModo.value : 'm0';
           (async () => {
-            await sendDueCommand('d' + trapD.toFixed(3)); await sleepMs(120);
+            await sendDueCommand('c' + vLen.toFixed(3)); await sleepMs(120);
+            await sendDueCommand(modeCmd); await sleepMs(120);
             await sendDueCommand('t' + tol.toFixed(2)); await sleepMs(120);
             await sendDueCommand('f' + filter);
           })();
-          setTrapM(trapD); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
+          setVehicleLengthM(vLen); cfgTol.value = tol.toFixed(2); cfgFilter.value = filter;
           if (typeof data.bgA === 'number') { cfgBgA.value = data.bgA.toFixed(2); }
           if (typeof data.bgB === 'number') { cfgBgB.value = data.bgB.toFixed(2); }
           setCfgStatus('⚠️ Nada salvo no Arduino: usando os valores da página. Capture o fundo e salve.', '#9a6700');
@@ -1275,32 +1273,36 @@
     // --- PAINEL DE CONFIGURAÇÃO DO ARDUINO ---
     const cfgBgA = document.getElementById('cfgBgA');
     const cfgBgB = document.getElementById('cfgBgB');
-    const cfgTrap = document.getElementById('cfgTrap');
+    const cfgLength = document.getElementById('cfgLength');
     const cfgTol = document.getElementById('cfgTol');
     const cfgFilter = document.getElementById('cfgFilter');
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
-    const cfgLag = document.getElementById('cfgLag');
-    const cfgSentido = document.getElementById('cfgSentido');
-    const SENTIDO_CMD = { 'A->B': 'ab', 'B->A': 'ba', 'AMBOS': 'r0' };
+    const cfgModo = document.getElementById('cfgModo');
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-    // Distância entre sensores: os campos mostram CENTÍMETROS; o cálculo e o Arduino usam METROS.
-    function getTrapM(fallback = 0.50) {
-      const cm = parseFloat(trapDistanceInput.value);
-      return cm > 0 ? cm / 100 : fallback;
+    // Comprimento de referência do veículo/objeto em METROS
+    function getVehicleLengthM(fallback = 4.20) {
+      const m = parseFloat(cfgLength ? cfgLength.value : trapDistanceInput.value);
+      return m > 0.01 ? m : fallback;
     }
-    // Os dois campos de distância (painel de configuração e armadilha) ficam iguais
+    function getSensorModeNum() {
+      const v = cfgModo ? cfgModo.value : 'm0';
+      if (v === 'm1') return 1;
+      if (v === 'm2') return 2;
+      return 0;
+    }
+    // Mantém os dois campos de comprimento (painel principal e avançado) sincronizados
     document.addEventListener('input', (e) => {
-      if (e.target && e.target.id === 'cfgTrap') trapDistanceInput.value = e.target.value;
-      else if (e.target && e.target.id === 'trapDistanceInput' && cfgTrap) cfgTrap.value = e.target.value;
+      if (e.target && e.target.id === 'cfgLength') trapDistanceInput.value = e.target.value;
+      else if (e.target && e.target.id === 'trapDistanceInput' && cfgLength) cfgLength.value = e.target.value;
     });
-    function setTrapM(m) {
-      if (!(m > 0)) return;
-      const cm = (m * 100).toFixed(1);
-      trapDistanceInput.value = cm;
-      if (cfgTrap) cfgTrap.value = cm;
+    function setVehicleLengthM(m) {
+      if (!(m > 0.01)) return;
+      const val = m.toFixed(2);
+      trapDistanceInput.value = val;
+      if (cfgLength) cfgLength.value = val;
     }
     let initialSyncPending = false;
 
@@ -1313,42 +1315,39 @@
     function applyConfigToFields(d) {
       if (typeof d.bgA === 'number') { cfgBgA.value = d.bgA.toFixed(2); if (bgAInput) bgAInput.value = d.bgA.toFixed(2); }
       if (typeof d.bgB === 'number') { cfgBgB.value = d.bgB.toFixed(2); if (bgBInput) bgBInput.value = d.bgB.toFixed(2); }
-      if (typeof d.trapDist === 'number') setTrapM(d.trapDist);
+      if (typeof d.vehicleLength === 'number') setVehicleLengthM(d.vehicleLength);
+      else if (typeof d.trapDist === 'number') setVehicleLengthM(d.trapDist);
       if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
-      if (typeof d.sensorLagMs === 'number') cfgLag.value = d.sensorLagMs.toFixed(2);
-      if (SENTIDO_CMD[d.sentido]) cfgSentido.value = SENTIDO_CMD[d.sentido];
+      if (typeof d.sensorMode === 'number' && cfgModo) cfgModo.value = 'm' + d.sensorMode;
       updateCutoffs();
     }
 
     // Envia os valores do painel para o Arduino (sem gravar)
     async function sendConfigFields() {
       const bgA = parseFloat(cfgBgA.value), bgB = parseFloat(cfgBgB.value);
-      const trap = (parseFloat(cfgTrap.value) || 0) / 100, tol = parseFloat(cfgTol.value);
+      const vLen = parseFloat(cfgLength.value), tol = parseFloat(cfgTol.value);
       const filt = parseInt(cfgFilter.value, 10), maxS = parseFloat(cfgMaxSpeed.value);
-      if (!(bgA > 0.1) || !(bgB > 0.1)) { alert('Informe a distância de fundo dos dois sensores (ou use "Capturar fundo agora").'); return false; }
-      if (!(trap > 0)) { alert('Informe a distância entre os sensores (Δs).'); return false; }
-      const cmds = ['d' + trap.toFixed(4), 'ga' + bgA.toFixed(3), 'gb' + bgB.toFixed(3)];
+      if (!(bgA > 0.1) || !(bgB > 0.1)) { alert('Informe a distância de fundo dos sensores (ou use "Capturar fundo agora").'); return false; }
+      if (!(vLen > 0.01)) { alert('Informe o comprimento de referência do veículo/objeto (em metros).'); return false; }
+      const cmds = ['c' + vLen.toFixed(3), cfgModo.value, 'ga' + bgA.toFixed(3), 'gb' + bgB.toFixed(3)];
       if (tol >= 0.05 && tol <= 5) cmds.push('t' + tol.toFixed(2));
-      if (filt >= 1 && filt <= 10) cmds.push('f' + filt);
+      if (filt >= 1 && filt <= 15) cmds.push('f' + filt);
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
-      const lag = parseFloat(cfgLag.value);
-      if (lag > -100 && lag < 100) cmds.push('o' + lag.toFixed(2));
-      cmds.push(cfgSentido.value);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
-      applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
+      applyConfigToFields({ bgA, bgB, vehicleLength: vLen, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS, sensorMode: getSensorModeNum() });
       return true;
     }
 
     function requireDue() {
-      if (!writerDue) { alert('Conecte o Arduino Due primeiro (botão "Conectar Arduino Due").'); return false; }
+      if (!writerDue) { alert('Conecte o Arduino Due primeiro (botão "Conectar Arduino").'); return false; }
       return true;
     }
 
     document.getElementById('btnCfgCapture').addEventListener('click', async () => {
       if (!requireDue()) return;
-      await sendDueCommand(cfgSentido.value); await sleepMs(120);
+      await sendDueCommand(cfgModo.value); await sleepMs(120);
       await sendDueCommand('b');
       setCfgStatus('🎯 Capturando o fundo...', '#9a6700');
     });
@@ -1357,15 +1356,18 @@
       if (!(await sendConfigFields())) return;
       await sendDueCommand('s');
     });
+    if (cfgModo) cfgModo.addEventListener('change', () => {
+      if (writerDue) sendDueCommand(cfgModo.value);
+    });
 
 
     if (btnConnectDue) btnConnectDue.addEventListener('click', connectDue);
     if (btnDueCaptureBg) btnDueCaptureBg.addEventListener('click', () => sendDueCommand('b'));
     if (btnDueWake) btnDueWake.addEventListener('click', () => sendDueCommand('w'));
     if (btnDueSyncDist) btnDueSyncDist.addEventListener('click', () => {
-      const d = getTrapM();
-      sendDueCommand('d' + d.toFixed(4));
-      alert(`Distância Δs = ${(d * 100).toFixed(1)} cm sincronizada com o Arduino Due!`);
+      const len = getVehicleLengthM();
+      sendDueCommand('c' + len.toFixed(3));
+      alert(`Comprimento de referência = ${len.toFixed(2)} m sincronizado com o Arduino Due!`);
     });
     if (btnDueZero) btnDueZero.addEventListener('click', () => sendDueCommand('z'));
 
@@ -1609,76 +1611,70 @@
     });
 
     // ================================================================
-    // CÁLCULO DE VELOCIDADE (DISPARO INSTANTÂNEO & SEM LIMITE MÍNIMO)
+    // CÁLCULO DE VELOCIDADE POR TEMPO DE PERMANÊNCIA (MODO DIRETO/SIM)
     // ================================================================
-    function onFeixeDisparado(sensorName, timestamp) {
-      if (trapState === 'COOLDOWN') return; // Ignora eco residual da traseira do objeto
+    const dwellState = {
+      A: { enterTs: 0, done: false, dwellMs: 0, doneAt: 0, lastExitTs: 0 },
+      B: { enterTs: 0, done: false, dwellMs: 0, doneAt: 0, lastExitTs: 0 }
+    };
 
-      sendTelemetry('BEAM_TRIGGER', {
-        sensor: sensorName,
-        timestamp: parseFloat(timestamp.toFixed(2)),
-        state: trapState,
-        distA, distB
-      });
+    function isLocalSensorEnabled(sensorName) {
+      const m = getSensorModeNum();
+      if (m === 1) return sensorName === 'A';
+      if (m === 2) return sensorName === 'B';
+      return true;
+    }
 
-      const timeoutSec = parseFloat(timeoutInput.value) || 5.0;
-      const timeoutMs = timeoutSec * 1000;
+    function onFeixeEntrada(sensorName, timestamp) {
+      if (!isLocalSensorEnabled(sensorName)) return;
+      const st = dwellState[sensorName];
+      // Se já tinha leitura pendente deste mesmo sensor esperando o par, fecha antes de iniciar outra
+      if (getSensorModeNum() === 0 && st.done) {
+        calcularVelocidadePermanencia(st.dwellMs, sensorName === 'A' ? st.dwellMs : 0, sensorName === 'B' ? st.dwellMs : 0, `Só Sensor ${sensorName}`);
+        st.done = false;
+      }
+      st.enterTs = timestamp;
+      directionBadge.innerText = `⚡ Medindo permanência no Sensor ${sensorName}...`;
+      playBeep(750, 0.05);
+      logTerm(sensorName, `🚨 Objeto entrou no Feixe ${sensorName}.`);
+    }
 
-      if (trapState === 'IDLE') {
-        if (sensorName === 'A') {
-          trapState = 'WAIT_B';
-          tTriggerA = timestamp;
-          directionBadge.innerText = '⚡ Feixe A Cortado! Aguardando Feixe B...';
-          playBeep(750, 0.05);
-          logTerm('A', '🚨 Objeto cortou Feixe A INSTANTANEAMENTE!');
-        } else {
-          trapState = 'WAIT_A';
-          tTriggerB = timestamp;
-          directionBadge.innerText = '⚡ Feixe B Cortado! Aguardando Feixe A...';
-          playBeep(750, 0.05);
-          logTerm('B', '🚨 Objeto cortou Feixe B INSTANTANEAMENTE!');
+    function onFeixeSaida(sensorName, timestamp) {
+      if (!isLocalSensorEnabled(sensorName)) return;
+      const st = dwellState[sensorName];
+      if (!(st.enterTs > 0)) return;
+      const dwellMs = timestamp - st.enterTs;
+      st.enterTs = 0;
+      const maxMs = (parseFloat(timeoutInput.value) || 5.0) * 1000;
+      if (dwellMs < 15 || dwellMs > maxMs) return;
+
+      const mode = getSensorModeNum();
+      if (mode === 1) {
+        calcularVelocidadePermanencia(dwellMs, dwellMs, 0, 'Só Sensor A');
+      } else if (mode === 2) {
+        calcularVelocidadePermanencia(dwellMs, 0, dwellMs, 'Só Sensor B');
+      } else {
+        st.dwellMs = dwellMs;
+        st.done = true;
+        st.doneAt = performance.now();
+        if (dwellState.A.done && dwellState.B.done) {
+          const avgMs = (dwellState.A.dwellMs + dwellState.B.dwellMs) / 2;
+          calcularVelocidadePermanencia(avgMs, dwellState.A.dwellMs, dwellState.B.dwellMs, 'Média A e B');
+          dwellState.A.done = false;
+          dwellState.B.done = false;
         }
-      } else if (trapState === 'WAIT_B' && sensorName === 'B') {
-        const deltaMs = timestamp - tTriggerA;
-        if (deltaMs > 0 && deltaMs <= timeoutMs) {
-          calcularVelocidade(deltaMs, 'A ➔ B (Ida)');
-        }
-        trapState = 'COOLDOWN';
-        setTimeout(() => {
-          if (trapState === 'COOLDOWN') {
-            trapState = 'IDLE';
-            const cutA = (parseFloat(bgAInput.value) || 4.0) - (parseFloat(tolAInput.value) || 0.2);
-            const cutB = (parseFloat(bgBInput.value) || 4.0) - (parseFloat(tolBInput.value) || 0.2);
-            if (distA !== null && distA >= cutA) { isBlockedA = false; beamBadgeA.className = 'beam-pill beam-clear'; beamBadgeA.innerText = '✓ FEIXE LIVRE'; }
-            if (distB !== null && distB >= cutB) { isBlockedB = false; beamBadgeB.className = 'beam-pill beam-clear'; beamBadgeB.innerText = '✓ FEIXE LIVRE'; }
-          }
-        }, 350);
-      } else if (trapState === 'WAIT_A' && sensorName === 'A') {
-        const deltaMs = timestamp - tTriggerB;
-        if (deltaMs > 0 && deltaMs <= timeoutMs) {
-          calcularVelocidade(deltaMs, 'B ➔ A (Volta)');
-        }
-        trapState = 'COOLDOWN';
-        setTimeout(() => {
-          if (trapState === 'COOLDOWN') {
-            trapState = 'IDLE';
-            const cutA = (parseFloat(bgAInput.value) || 4.0) - (parseFloat(tolAInput.value) || 0.2);
-            const cutB = (parseFloat(bgBInput.value) || 4.0) - (parseFloat(tolBInput.value) || 0.2);
-            if (distA !== null && distA >= cutA) { isBlockedA = false; beamBadgeA.className = 'beam-pill beam-clear'; beamBadgeA.innerText = '✓ FEIXE LIVRE'; }
-            if (distB !== null && distB >= cutB) { isBlockedB = false; beamBadgeB.className = 'beam-pill beam-clear'; beamBadgeB.innerText = '✓ FEIXE LIVRE'; }
-          }
-        }, 350);
       }
     }
 
-    function processSpeedResult({ id, kmh, ms, deltaMs, deltaUs, trapDist, dir, overspeed, estLengthM }) {
+    function processSpeedResult({ id, kmh, ms, deltaMs, deltaUs, dwellMsA, dwellMsB, vehicleLength, source, overspeed }) {
       passCount = id || (passCount + 1);
       totalPassCount.innerText = passCount;
 
       speedNum.innerText = kmh.toFixed(1);
       speedMs.innerText = ms.toFixed(2);
-      deltaTDisplay.innerText = deltaUs ? `${deltaMs.toFixed(2)} ms (${deltaUs} µs)` : `${deltaMs.toFixed(1)} ms`;
-      directionBadge.innerText = dir;
+      const abInfo = (dwellMsA > 0 && dwellMsB > 0) ? ` (A: ${dwellMsA.toFixed(0)} · B: ${dwellMsB.toFixed(0)})` : '';
+      deltaTDisplay.innerText = `${deltaMs.toFixed(1)} ms${abInfo}`;
+      directionBadge.innerText = source;
 
       if (overspeed) {
         speedNum.style.color = '#cf222e';
@@ -1698,62 +1694,64 @@
         ms: ms,
         deltaMs: deltaMs,
         deltaUs: deltaUs || null,
-        trapDist: trapDist,
-        dir: dir,
+        dwellMsA: dwellMsA || 0,
+        dwellMsB: dwellMsB || 0,
+        vehicleLength: vehicleLength || getVehicleLengthM(),
+        source: source,
         overspeed: overspeed,
-        estLengthM: estLengthM || null,
         realKmh: null
       });
 
       renderHistory();
-      logTerm('SPEED', `⚡ VELOCIDADE: ${kmh.toFixed(1)} km/h (${ms.toFixed(2)} m/s) | Δt: ${deltaMs.toFixed(2)}ms ${deltaUs ? '(' + deltaUs + 'µs)' : ''} | Sentido: ${dir}`, overspeed);
+      logTerm('SPEED', `⚡ VELOCIDADE: ${kmh.toFixed(1)} km/h (${ms.toFixed(2)} m/s) | Perm: ${deltaMs.toFixed(1)} ms${abInfo} | ${source}`, overspeed);
     }
 
-    function calcularVelocidade(deltaMs, directionStr) {
-      // SEM LIMITE MÍNIMO ENTRE SENSORES
-      const trapDist = getTrapM(0.10);
-      const deltaSec = deltaMs / 1000.0;
-      const v_m_s = trapDist / deltaSec;
+    function calcularVelocidadePermanencia(dwellMs, dwellMsA, dwellMsB, sourceLabel) {
+      const vLen = getVehicleLengthM(4.20);
+      const dwellSec = dwellMs / 1000.0;
+      const v_m_s = vLen / dwellSec;
       const v_km_h = v_m_s * 3.6;
 
       const limit = parseFloat(maxSpeedInput.value) || 60;
       const isOverspeed = v_km_h > limit;
 
       sendTelemetry('SPEED_PASS', {
-        deltaMs: parseFloat(deltaMs.toFixed(2)),
+        dwellMs: parseFloat(dwellMs.toFixed(2)),
+        dwellMsA: parseFloat(dwellMsA.toFixed(2)),
+        dwellMsB: parseFloat(dwellMsB.toFixed(2)),
         v_km_h: parseFloat(v_km_h.toFixed(2)),
         v_m_s: parseFloat(v_m_s.toFixed(2)),
-        dir: directionStr,
-        trapDist: trapDist,
-        tA: parseFloat(tTriggerA.toFixed(2)),
-        tB: parseFloat(tTriggerB.toFixed(2))
+        source: sourceLabel,
+        vehicleLength: vLen
       });
 
       processSpeedResult({
         id: passCount + 1,
         kmh: v_km_h,
         ms: v_m_s,
-        deltaMs: deltaMs,
-        trapDist: trapDist,
-        dir: directionStr,
+        deltaMs: dwellMs,
+        dwellMsA,
+        dwellMsB,
+        vehicleLength: vLen,
+        source: sourceLabel,
         overspeed: isOverspeed
       });
     }
 
-    // Timeout watchdog
+    // Timeout de pareamento no modo local (Média A e B): se só um sensor leu, emite após 600 ms
     setInterval(() => {
-      const toMs = (parseFloat(timeoutInput.value) || 5.0) * 1000;
-      if (trapState === 'WAIT_B' && (performance.now() - tTriggerA > toMs)) {
-        trapState = 'IDLE';
-        directionBadge.innerText = 'Timeout (Passagem Incompleta)';
-      } else if (trapState === 'WAIT_A' && (performance.now() - tTriggerB > toMs)) {
-        trapState = 'IDLE';
-        directionBadge.innerText = 'Timeout (Passagem Incompleta)';
+      if (getSensorModeNum() !== 0) return;
+      const now = performance.now();
+      if (dwellState.A.done && !dwellState.B.done && !isBlockedB && (now - dwellState.A.doneAt >= 600)) {
+        calcularVelocidadePermanencia(dwellState.A.dwellMs, dwellState.A.dwellMs, 0, 'Só Sensor A');
+        dwellState.A.done = false;
+      } else if (dwellState.B.done && !dwellState.A.done && !isBlockedA && (now - dwellState.B.doneAt >= 600)) {
+        calcularVelocidadePermanencia(dwellState.B.dwellMs, 0, dwellState.B.dwellMs, 'Só Sensor B');
+        dwellState.B.done = false;
       }
-    }, 250);
+    }, 100);
 
-    let suggestedTrapDistGlobal = null;
-    let suggestedLagGlobal = null;
+    let suggestedLengthGlobal = null;
 
     function renderHistory() {
       const banner = document.getElementById('calibrationBanner');
@@ -1769,16 +1767,19 @@
           const diff = r.kmh - r.realKmh;
           const errorPct = ((diff / r.realKmh) * 100);
           const factor = r.realKmh / r.kmh;
-          const sugDist = (r.trapDist * factor * 100).toFixed(1);
+          const sugLen = (r.vehicleLength * factor).toFixed(2);
           const isClose = Math.abs(diff) <= 1.5;
           const col = isClose ? '#1a7f37' : (diff > 0 ? '#cf222e' : '#bc4c00');
           compHtml = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #0969da;">${sugDist} cm</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Comp. ideal: <strong style="color: #0969da;">${sugLen} m</strong></div>
             </div>
           `;
         }
+        const abDetail = (r.dwellMsA > 0 && r.dwellMsB > 0)
+          ? `<div style="font-size: 0.68rem; color: var(--text-muted);">A: ${r.dwellMsA.toFixed(0)} ms · B: ${r.dwellMsB.toFixed(0)} ms</div>`
+          : '';
 
         return `
           <tr id="row-pass-${r.id}">
@@ -1789,7 +1790,7 @@
             </td>
             <td style="background: rgba(56, 139, 253, 0.08);">
               <div style="display: flex; align-items: center; gap: 4px;">
-                <input type="number" step="0.1" min="0" placeholder="ex: 30.0" 
+                <input type="number" step="0.1" min="0" placeholder="ex: 40.0" 
                   value="${r.realKmh !== null ? r.realKmh : ''}" 
                   oninput="handleRealSpeedChange(${r.id}, this.value)"
                   style="width: 78px; padding: 3px 5px; font-size: 0.82rem; font-weight: 700; text-align: right; border-color: #388bfd; background: #f6f8fa; color: #0969da; border-radius: 4px;">
@@ -1800,13 +1801,10 @@
             <td style="color: var(--text-muted);">${r.ms.toFixed(2)}</td>
             <td style="font-family: var(--font-mono); font-size: 0.82rem;">
               ${r.deltaMs.toFixed(1)} ms
-              ${r.deltaUs ? `<div style="font-size: 0.68rem; color: #0969da; font-weight: 700;">${r.deltaUs} µs</div>` : ''}
+              ${abDetail}
             </td>
-            <td>${(r.trapDist * 100).toFixed(1)} cm</td>
-            <td style="color: var(--sensor-a-color); font-weight: 600;">
-              ${r.dir}
-              ${r.estLengthM ? `<div style="font-size: 0.68rem; color: var(--text-muted); font-weight: normal;">Comp: ${r.estLengthM.toFixed(2)}m</div>` : ''}
-            </td>
+            <td>${r.vehicleLength.toFixed(2)} m</td>
+            <td style="color: var(--sensor-a-color); font-weight: 600;">${r.source}</td>
             <td><span style="color: ${r.overspeed ? '#cf222e' : '#1a7f37'}; font-weight: 600;">${r.overspeed ? '⚠ Excesso' : '✓ Normal'}</span></td>
           </tr>
         `;
@@ -1826,13 +1824,13 @@
           const diff = row.kmh - row.realKmh;
           const errorPct = ((diff / row.realKmh) * 100);
           const factor = row.realKmh / row.kmh;
-          const sugDist = (row.trapDist * factor * 100).toFixed(1);
+          const sugLen = (row.vehicleLength * factor).toFixed(2);
           const isClose = Math.abs(diff) <= 1.5;
           const col = isClose ? '#1a7f37' : (diff > 0 ? '#cf222e' : '#bc4c00');
           cell.innerHTML = `
             <div style="font-size: 0.75rem; line-height: 1.2;">
               <strong style="color: ${col};">${diff >= 0 ? '+' : ''}${diff.toFixed(1)} km/h (${errorPct >= 0 ? '+' : ''}${errorPct.toFixed(0)}%)</strong>
-              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Δs ideal: <strong style="color: #0969da;">${sugDist} cm</strong></div>
+              <div style="color: var(--text-muted); font-size: 0.68rem; margin-top: 2px;">Comp. ideal: <strong style="color: #0969da;">${sugLen} m</strong></div>
             </div>
           `;
         } else {
@@ -1855,67 +1853,34 @@
       }
 
       banner.style.display = 'flex';
-      const currentTrap = getTrapM();
-      const currentLag = parseFloat(cfgLag ? cfgLag.value : 0) || 0;
+      const currentLen = getVehicleLengthM();
+      let sumIdealLen = 0;
+      validRows.forEach(r => { sumIdealLen += r.vehicleLength * (r.realKmh / r.kmh); });
+      const avgIdealLen = sumIdealLen / validRows.length;
+      suggestedLengthGlobal = parseFloat(avgIdealLen.toFixed(3));
 
-      // Modelo: tempo medido (sem a correção atual) = Δs / v_real + sentido × atraso
-      // (sentido = +1 na ida 1->2, -1 na volta 2->1). Com passagens em velocidades diferentes,
-      // mínimos quadrados dá a distância (Δs) e o atraso do Sensor 2 juntos.
-      const pts = validRows.map(r => {
-        const s = String(r.dir).startsWith('A') ? 1 : -1;
-        const vReal = r.realKmh / 3.6;
-        const tRaw = r.trapDist / (r.kmh / 3.6) + s * currentLag / 1000;   // desfaz a correção já aplicada
-        return { x: 1 / vReal, s, t: tRaw };
+      const resid = validRows.map(r => {
+        const vNew = avgIdealLen / (r.deltaMs / 1000) * 3.6;
+        return Math.abs(vNew - r.realKmh) / r.realKmh * 100;
       });
-      let sxx = 0, sxs = 0, sss = 0, sxt = 0, sst = 0;
-      pts.forEach(p => { sxx += p.x * p.x; sxs += p.x * p.s; sss += p.s * p.s; sxt += p.x * p.t; sst += p.s * p.t; });
-      const det = sxx * sss - sxs * sxs;
-      const speeds = validRows.map(r => r.realKmh);
-      const spread = Math.max(...speeds) - Math.min(...speeds);
-      const hasBothDirs = pts.some(p => p.s > 0) && pts.some(p => p.s < 0);
-      let fitTrap = null, fitLag = null;
-      if (pts.length >= 2 && Math.abs(det) > 1e-12 && (spread >= 10 || hasBothDirs)) {
-        fitTrap = (sxt * sss - sst * sxs) / det;
-        fitLag = (sxx * sst - sxs * sxt) / det * 1000;
-      }
+      const maxErr = Math.max(...resid);
       const statsEl = document.getElementById('calibStatsText');
-      if (fitTrap && fitTrap > 0.05 && fitTrap < 5 && Math.abs(fitLag) < 99) {
-        suggestedTrapDistGlobal = parseFloat(fitTrap.toFixed(4));
-        suggestedLagGlobal = parseFloat(fitLag.toFixed(2));
-        // erro que sobra depois do ajuste, para mostrar a qualidade
-        const resid = pts.map(p => { const t = p.t - p.s * fitLag / 1000; const v = fitTrap / t * 3.6; return Math.abs(v - 3.6 / p.x) / (3.6 / p.x) * 100; });
-        const maxErr = Math.max(...resid);
-        if (statsEl) statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real (${Math.min(...speeds).toFixed(0)}–${Math.max(...speeds).toFixed(0)} km/h): `
-          + `distância <strong style="color: #0969da; font-size: 0.95rem;">${(fitTrap * 100).toFixed(1)} cm</strong> e correção de tempo do Sensor 2 `
-          + `<strong style="color: #0969da; font-size: 0.95rem;">${fitLag.toFixed(2)} ms</strong> (hoje: ${(currentTrap * 100).toFixed(1)} cm e ${currentLag.toFixed(2)} ms). `
-          + `Com esses valores, o maior erro nestas passagens fica em <strong>${maxErr.toFixed(1)}%</strong>.`;
-      } else {
-        let sumFactors = 0;
-        validRows.forEach(r => { sumFactors += (r.realKmh / r.kmh); });
-        const avgFactor = sumFactors / validRows.length;
-        suggestedTrapDistGlobal = parseFloat((currentTrap * avgFactor).toFixed(4));
-        suggestedLagGlobal = null;
-        if (statsEl) statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong>: fator médio <strong>${avgFactor.toFixed(2)}x</strong>, distância sugerida <strong style="color: #0969da; font-size: 0.95rem;">${(suggestedTrapDistGlobal * 100).toFixed(1)} cm</strong> (hoje ${(currentTrap * 100).toFixed(1)} cm). `
-          + `<br>Para corrigir o erro que muda com a velocidade, informe a velocidade real de passagens <strong>lentas e rápidas</strong> (diferença de pelo menos 10 km/h) ou nos <strong>dois sentidos</strong>: aí o sistema calcula também a correção de tempo.`;
+      if (statsEl) {
+        statsEl.innerHTML = `Comparando <strong>${validRows.length} passagem(ns)</strong> com a velocidade real: `
+          + `comprimento de referência sugerido <strong style="color: #0969da; font-size: 0.95rem;">${avgIdealLen.toFixed(2)} m</strong> `
+          + `(hoje: ${currentLen.toFixed(2)} m). Com esse valor, o maior erro nestas passagens fica em <strong>${maxErr.toFixed(1)}%</strong>.`;
       }
     }
 
     const btnApplyCalib = document.getElementById('btnApplyCalib');
     if (btnApplyCalib) {
       btnApplyCalib.addEventListener('click', () => {
-        if (suggestedTrapDistGlobal && suggestedTrapDistGlobal > 0.001) {
-          setTrapM(suggestedTrapDistGlobal);
-          if (suggestedLagGlobal !== null && cfgLag) cfgLag.value = suggestedLagGlobal.toFixed(2);
-          if (writerDue) {
-            sendDueCommand('d' + suggestedTrapDistGlobal.toFixed(4));
-            if (suggestedLagGlobal !== null) sendDueCommand('o' + suggestedLagGlobal.toFixed(2));
-          }
-          alert(`✓ Ajuste aplicado: distância ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm`
-            + (suggestedLagGlobal !== null ? ` e correção de tempo ${suggestedLagGlobal.toFixed(2)} ms` : '')
-            + `.\n\nPara ficar gravado no Arduino, clique em "💾 Salvar no Arduino" no painel de configuração.`);
-          logTerm('CALIB', `🎯 Ajuste calibrado aplicado: Novo Δs = ${(suggestedTrapDistGlobal * 100).toFixed(1)} cm.`);
-          updateCutoffs();
-          sendTelemetry('CALIBRATION_APPLIED', { newTrapDist: suggestedTrapDistGlobal });
+        if (suggestedLengthGlobal && suggestedLengthGlobal > 0.01) {
+          setVehicleLengthM(suggestedLengthGlobal);
+          if (writerDue) sendDueCommand('c' + suggestedLengthGlobal.toFixed(3));
+          alert(`✓ Comprimento de referência ajustado para ${suggestedLengthGlobal.toFixed(2)} m.\n\nPara ficar gravado no Arduino, clique em "💾 Salvar no Arduino" no painel de configuração.`);
+          logTerm('CALIB', `🎯 Comprimento calibrado aplicado: ${suggestedLengthGlobal.toFixed(2)} m.`);
+          sendTelemetry('CALIBRATION_APPLIED', { newVehicleLength: suggestedLengthGlobal });
         }
       });
     }
@@ -1927,31 +1892,32 @@
 
     btnExportCsv.addEventListener('click', () => {
       if (speedHistory.length === 0) return alert('Nenhum dado para exportar!');
-      let csv = 'Numero,Horario,Velocidade_Medida_KmH,Velocidade_Real_Carro_KmH,Diferenca_KmH,Erro_Percentual,Fator_Ajuste,Distancia_Sugerida_m,Velocidade_m_s,Tempo_ms,Tempo_us,Distancia_Sensores_m,Sentido,Comprimento_Estimado_m,Excesso\n';
+      let csv = 'Numero,Horario,Velocidade_Medida_KmH,Velocidade_Real_Carro_KmH,Diferenca_KmH,Erro_Percentual,Fator_Ajuste,Comprimento_Sugerido_m,Velocidade_m_s,Permanencia_ms,Permanencia_us,Permanencia_A_ms,Permanencia_B_ms,Comprimento_Ref_m,Sensores,Excesso\n';
       speedHistory.forEach(r => {
         const realStr = r.realKmh !== null ? r.realKmh.toFixed(2) : '';
         const diffStr = r.realKmh !== null ? (r.kmh - r.realKmh).toFixed(2) : '';
         const errStr  = (r.realKmh !== null && r.realKmh > 0) ? (((r.kmh - r.realKmh) / r.realKmh) * 100).toFixed(1) + '%' : '';
         const factorStr = (r.realKmh !== null && r.kmh > 0) ? (r.realKmh / r.kmh).toFixed(3) : '';
-        const sugDistStr = (r.realKmh !== null && r.kmh > 0) ? (r.trapDist * (r.realKmh / r.kmh)).toFixed(3) : '';
+        const sugLenStr = (r.realKmh !== null && r.kmh > 0) ? (r.vehicleLength * (r.realKmh / r.kmh)).toFixed(3) : '';
         const usStr = r.deltaUs ? r.deltaUs : '';
-        const lenStr = r.estLengthM ? r.estLengthM.toFixed(2) : '';
 
-        csv += `${r.id},${r.time},${r.kmh.toFixed(2)},${realStr},${diffStr},${errStr},${factorStr},${sugDistStr},${r.ms.toFixed(2)},${r.deltaMs.toFixed(1)},${usStr},${r.trapDist.toFixed(3)},${r.dir},${lenStr},${r.overspeed}\n`;
+        csv += `${r.id},${r.time},${r.kmh.toFixed(2)},${realStr},${diffStr},${errStr},${factorStr},${sugLenStr},${r.ms.toFixed(2)},${r.deltaMs.toFixed(1)},${usStr},${r.dwellMsA.toFixed(1)},${r.dwellMsB.toFixed(1)},${r.vehicleLength.toFixed(3)},${r.source},${r.overspeed}\n`;
       });
       const blob = new Blob([csv], { type: 'text/csv' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = `comparativo_velocidade_real_${Date.now()}.csv`; a.click();
+      a.href = url; a.download = `velocidade_permanencia_${Date.now()}.csv`; a.click();
       URL.revokeObjectURL(url);
-      logTerm('CSV', '✓ Dados comparativos de velocidade real exportados para CSV.');
+      logTerm('CSV', '✓ Dados de velocidade exportados para CSV.');
     });
 
     // ================================================================
-    // PROCESSAMENTO DOS SENSORES (DISPARO INSTANTÂNEO COM FILTRO ANTI-RUÍDO)
+    // PROCESSAMENTO DOS SENSORES (ENTRADA E SAÍDA COM FILTRO ANTI-RUÍDO)
     // ================================================================
     let blockedCountA = 0, blockedCountB = 0;
+    let clearCountA = 0, clearCountB = 0;
     let pendingTriggerTsA = 0, pendingTriggerTsB = 0;
+    let pendingClearTsA = 0, pendingClearTsB = 0;
     function getFilterSamples() {
       return parseInt(filterInput ? filterInput.value : 3) || 3;
     }
@@ -1959,6 +1925,7 @@
     function handleSensorA(distMeters, isValid, rawHexStr, rxTime) {
       rateCountA++;
       const nowTs = rxTime || performance.now();
+      if (isValid && distMeters > 150) { isValid = false; distMeters = 0; }
       distA = isValid ? distMeters : null;
       distValA.innerText = isValid ? distMeters.toFixed(2) : '---';
 
@@ -1979,9 +1946,6 @@
       const tol = parseFloat(tolAInput.value) || 0.5;
       const cutoff = bg - tol;
 
-      // FILTRO INTELIGENTE ANTI-FALSO DISPARO:
-      // Exige 3 amostras consecutivas (~6ms em 500Hz) para descartar ruído do laser ou 1 pacote perdido.
-      // O cronômetro usa o instante EXATO da 1ª amostra de corte (zero atraso).
       const hasBgCalibrated = (bg > 0.3);
       const isDistanceTrigger = (isValid && distMeters < cutoff && distMeters > 0.04);
       const isBeamInterrupted = (hasBgCalibrated && (!isValid || distMeters <= 0.04));
@@ -1990,22 +1954,34 @@
       const requiredSamples = getFilterSamples();
 
       if (rawBlocked) {
-        if (blockedCountA === 0) {
-          pendingTriggerTsA = nowTs;
-        }
-        blockedCountA++;
-        if (blockedCountA >= requiredSamples && !isBlockedA) {
-          isBlockedA = true;
-          beamBadgeA.className = 'beam-pill beam-blocked';
-          beamBadgeA.innerText = isDistanceTrigger ? `🚨 OBJETO (${distMeters.toFixed(2)}m)` : `🚨 FEIXE CORTADO!`;
-          onFeixeDisparado('A', pendingTriggerTsA);
+        clearCountA = 0;
+        if (!isBlockedA) {
+          if (dwellState.A.lastExitTs && (nowTs - dwellState.A.lastExitTs < 150)) {
+            blockedCountA = 0;
+          } else {
+            if (blockedCountA === 0) pendingTriggerTsA = nowTs;
+            blockedCountA++;
+            if (blockedCountA >= requiredSamples) {
+              isBlockedA = true;
+              beamBadgeA.className = 'beam-pill beam-blocked';
+              beamBadgeA.innerText = isDistanceTrigger ? `🚨 OBJETO (${distMeters.toFixed(2)}m)` : `🚨 FEIXE CORTADO!`;
+              onFeixeEntrada('A', pendingTriggerTsA);
+            }
+          }
         }
       } else {
         blockedCountA = 0;
         if (isBlockedA && isValid && distMeters >= cutoff) {
-          isBlockedA = false;
-          beamBadgeA.className = 'beam-pill beam-clear';
-          beamBadgeA.innerText = '✓ FEIXE LIVRE';
+          if (clearCountA === 0) pendingClearTsA = nowTs;
+          clearCountA++;
+          if (clearCountA >= requiredSamples) {
+            isBlockedA = false;
+            clearCountA = 0;
+            dwellState.A.lastExitTs = nowTs;
+            beamBadgeA.className = 'beam-pill beam-clear';
+            beamBadgeA.innerText = '✓ FEIXE LIVRE';
+            onFeixeSaida('A', pendingClearTsA);
+          }
         }
       }
       drawDualChart();
@@ -2014,6 +1990,7 @@
     function handleSensorB(distMeters, isValid, rawHexStr, rxTime) {
       rateCountB++;
       const nowTs = rxTime || performance.now();
+      if (isValid && distMeters > 150) { isValid = false; distMeters = 0; }
       distB = isValid ? distMeters : null;
       distValB.innerText = isValid ? distMeters.toFixed(2) : '---';
 
@@ -2042,22 +2019,34 @@
       const requiredSamples = getFilterSamples();
 
       if (rawBlocked) {
-        if (blockedCountB === 0) {
-          pendingTriggerTsB = nowTs;
-        }
-        blockedCountB++;
-        if (blockedCountB >= requiredSamples && !isBlockedB) {
-          isBlockedB = true;
-          beamBadgeB.className = 'beam-pill beam-blocked';
-          beamBadgeB.innerText = isDistanceTrigger ? `🚨 OBJETO (${distMeters.toFixed(2)}m)` : `🚨 FEIXE CORTADO!`;
-          onFeixeDisparado('B', pendingTriggerTsB);
+        clearCountB = 0;
+        if (!isBlockedB) {
+          if (dwellState.B.lastExitTs && (nowTs - dwellState.B.lastExitTs < 150)) {
+            blockedCountB = 0;
+          } else {
+            if (blockedCountB === 0) pendingTriggerTsB = nowTs;
+            blockedCountB++;
+            if (blockedCountB >= requiredSamples) {
+              isBlockedB = true;
+              beamBadgeB.className = 'beam-pill beam-blocked';
+              beamBadgeB.innerText = isDistanceTrigger ? `🚨 OBJETO (${distMeters.toFixed(2)}m)` : `🚨 FEIXE CORTADO!`;
+              onFeixeEntrada('B', pendingTriggerTsB);
+            }
+          }
         }
       } else {
         blockedCountB = 0;
         if (isBlockedB && isValid && distMeters >= cutoff) {
-          isBlockedB = false;
-          beamBadgeB.className = 'beam-pill beam-clear';
-          beamBadgeB.innerText = '✓ FEIXE LIVRE';
+          if (clearCountB === 0) pendingClearTsB = nowTs;
+          clearCountB++;
+          if (clearCountB >= requiredSamples) {
+            isBlockedB = false;
+            clearCountB = 0;
+            dwellState.B.lastExitTs = nowTs;
+            beamBadgeB.className = 'beam-pill beam-clear';
+            beamBadgeB.innerText = '✓ FEIXE LIVRE';
+            onFeixeSaida('B', pendingClearTsB);
+          }
         }
       }
       drawDualChart();
@@ -2227,6 +2216,8 @@
 
       bgAInput.value = '4.50';
       bgBInput.value = '4.50';
+      if (cfgBgA) cfgBgA.value = '4.50';
+      if (cfgBgB) cfgBgB.value = '4.50';
       updateCutoffs();
 
       simTimer = setInterval(() => {
@@ -2247,41 +2238,35 @@
       if (!portB) { badgeB.className = 'status-badge status-disconnected'; badgeB.innerText = 'B: Off'; }
     }
 
-    function simularPassagem(speedKmH, forward = true) {
+    function simularPassagem(speedKmH) {
       if (!isSim) return alert('Ative o Modo Simulação primeiro!');
-      const trapDist = getTrapM();
+      const vLen = getVehicleLengthM(4.20);
       const v_ms = speedKmH / 3.6;
-      const transitMs = (trapDist / v_ms) * 1000;
+      const dwellMs = (vLen / v_ms) * 1000;
+      const shiftMs = (0.50 / v_ms) * 1000; // defasagem entre A e B (50 cm)
+      const req = getFilterSamples();
 
-      const first = forward ? 'A' : 'B';
-      const second = forward ? 'B' : 'A';
-
-      if (first === 'A') {
-        simBlockA = true;
-        handleSensorA(1.20, true);
-        setTimeout(() => { simBlockA = false; }, 100);
-      } else {
-        simBlockB = true;
-        handleSensorB(1.20, true);
-        setTimeout(() => { simBlockB = false; }, 100);
+      function runSensorSim(which, startDelayMs) {
+        const handler = (which === 'A') ? handleSensorA : handleSensorB;
+        setTimeout(() => {
+          if (which === 'A') simBlockA = true; else simBlockB = true;
+          const t0 = performance.now();
+          for (let k = 0; k < req; k++) handler(2.10, true, null, t0 + k * 2);
+          setTimeout(() => {
+            if (which === 'A') simBlockA = false; else simBlockB = false;
+            const t1 = t0 + dwellMs;
+            for (let k = 0; k < req; k++) handler(4.50, true, null, t1 + k * 2);
+          }, dwellMs);
+        }, startDelayMs);
       }
 
-      setTimeout(() => {
-        if (second === 'A') {
-          simBlockA = true;
-          handleSensorA(1.20, true);
-          setTimeout(() => { simBlockA = false; }, 100);
-        } else {
-          simBlockB = true;
-          handleSensorB(1.20, true);
-          setTimeout(() => { simBlockB = false; }, 100);
-        }
-      }, transitMs);
+      runSensorSim('A', 0);
+      runSensorSim('B', shiftMs);
     }
 
-    document.getElementById('btnSimPassSlow').addEventListener('click', () => simularPassagem(20, true));
-    document.getElementById('btnSimPassMed').addEventListener('click', () => simularPassagem(50, true));
-    document.getElementById('btnSimPassFast').addEventListener('click', () => simularPassagem(90, true));
+    document.getElementById('btnSimPassSlow').addEventListener('click', () => simularPassagem(20));
+    document.getElementById('btnSimPassMed').addEventListener('click', () => simularPassagem(50));
+    document.getElementById('btnSimPassFast').addEventListener('click', () => simularPassagem(90));
 
     // --- GRÁFICO DINÂMICO ---
     function resizeCanvas() {
