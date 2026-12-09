@@ -259,6 +259,40 @@ float pendingDistA = 0.0f, pendingDistB = 0.0f;
 float trigDistA = 0.0f, trigDistB = 0.0f;
 uint8_t countBlockedA = 0;
 uint8_t countBlockedB = 0;
+uint8_t countClearA = 0;          // pacotes livres seguidos (o feixe só libera depois de filterSamplesRequired)
+uint8_t countClearB = 0;
+unsigned long pendingClearA = 0, pendingClearB = 0;
+
+// REARME: depois de uma passagem (ou cancelamento), só mede de novo quando os DOIS feixes ficarem
+// livres por REARME_MS. Assim o próximo disparo é sempre a FRENTE de um carro novo, nunca a lataria,
+// o vão entre cabine e carroceria ou um reboque do mesmo veículo.
+const unsigned long REARME_MS = 150;
+bool armado = true;
+unsigned long livresDesdeMs = 0;
+
+// Limites de velocidade aceita (fora disso é leitura falsa e não vai para a câmera)
+const float VEL_MIN_KMH = 3.0f;
+const float VEL_MAX_KMH = 250.0f;
+
+// Cada byte a 115200 bps leva 86,8 µs. O horário de um pacote é corrigido pelo que já chegou depois
+// dele e ainda está na fila da serial: assim o atraso do loop não entra na medida.
+const uint32_t US_POR_BYTE = 87;
+
+// ANTITRAVAMENTO
+// 1) Watchdog do Due: se o loop parar por mais de 4 s por qualquer motivo, o Arduino reinicia sozinho
+//    (a configuração salva volta igual). O core chama watchdogSetup() antes do setup().
+void watchdogSetup(void) { watchdogEnable(4000); }
+// 2) Vigia dos sensores: sensor sem mandar pacote por SENSOR_MUDO_MS é reativado; se continuar mudo
+//    depois de 3 tentativas, a alimentação dele (PWR_EN) é desligada e religada.
+const unsigned long SENSOR_MUDO_MS = 1000;
+unsigned long ultimoPacoteMsA = 0, ultimoPacoteMsB = 0;
+unsigned long ultimaTentativaMsA = 0, ultimaTentativaMsB = 0;
+uint8_t tentativasA = 0, tentativasB = 0;
+// 3) Alarme sem delay(): o pino de alarme desliga sozinho depois de 120 ms
+unsigned long alarmeAteMs = 0;
+// 4) Comandos lidos caractere a caractere (sem readStringUntil, que espera até 1 s)
+char cmdBuf[32];
+uint8_t cmdLen = 0;
 bool isBlockedA = false;
 bool isBlockedB = false;
 
@@ -312,6 +346,24 @@ void wakeSensors() {
   OUT.println(F("{\"type\":\"ACK\",\"msg\":\"Sensores ativados com sucesso!\"}"));
 }
 
+// Reativa só um sensor (o outro continua medindo)
+void reativaSensor(char sensor) {
+  Stream &port = (sensor == 'A') ? (Stream &)Serial2 : (Stream &)Serial3;
+  uint8_t &tent = (sensor == 'A') ? tentativasA : tentativasB;
+  int pino = (sensor == 'A') ? PIN_PWR_EN_1 : PIN_PWR_EN_2;
+  tent++;
+  if (tent > 3) {           // continua mudo: desliga e religa a alimentação dele
+    digitalWrite(pino, LOW); delay(300); watchdogReset(); digitalWrite(pino, HIGH); delay(150);
+    tent = 0;
+  }
+  port.print("O\r\n"); delay(40);
+  port.write(CMD_FREQ_100HZ, sizeof(CMD_FREQ_100HZ)); delay(40);
+  port.write(CMD_CONTINUOUS, sizeof(CMD_CONTINUOUS)); delay(40);
+  port.print("C\r\n");
+  watchdogReset();
+  if (!cameraOnly) { OUT.print(F("{\"type\":\"WAKE\",\"sensor\":\"")); OUT.print(sensor); OUT.println(F("\"}")); }
+}
+
 // Power Cycle (desliga e liga os pinos PWR_EN para reset físico dos sensores)
 void powerCycleSensors() {
   OUT.println(F("[DUE] Executando Power Cycle nos sensores (D2/D3 -> LOW -> HIGH)..."));
@@ -353,6 +405,12 @@ void processaEnviosCamera() {
   }
 }
 
+void rejeita(const __FlashStringHelper *motivo, float kmh) {
+  if (cameraOnly) return;
+  OUT.print(F("{\"type\":\"REJECT\",\"reason\":\"")); OUT.print(motivo);
+  OUT.print(F("\",\"kmh\":")); OUT.print(kmh, 1); OUT.println(F("}"));
+}
+
 // Finaliza o cálculo de velocidade quando o segundo feixe é acionado
 void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *dirDescription) {
   float deltaSec = (float)deltaMicros / 1000000.0f;
@@ -360,6 +418,7 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
 
   float speed_m_s = trapDistanceMeters / deltaSec;
   float speed_km_h = speed_m_s * 3.6f;
+  if (speed_km_h < VEL_MIN_KMH || speed_km_h > VEL_MAX_KMH) { rejeita(F("velocidade fora do limite"), speed_km_h); return; }
   float deltaMs = (float)deltaMicros / 1000.0f;
 
   passCounter++;
@@ -425,11 +484,14 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   // Saída para a câmera (V+XXX.0), ATRASO_CAMERA_MS depois da passagem
   agendaVelocidade((int)(speed_km_h + 0.5f));
 
-  if (overspeed) {
-    delay(120);
-    digitalWrite(PIN_ALARM, LOW);
-    digitalWrite(PIN_LED_ONBOARD, LOW);
-  }
+  if (overspeed) alarmeAteMs = millis() + 120;   // desliga no loop, sem parar a leitura dos sensores
+}
+
+// Fim de uma passagem (medida ou descartada): espera os dois feixes liberarem antes de medir de novo
+void encerraPassagem() {
+  trapState = IDLE;
+  armado = false;
+  digitalWrite(PIN_LED_ONBOARD, LOW);
 }
 
 // Disparo instantâneo do feixe
@@ -439,6 +501,7 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
 
   // Sentido fixo: só o sensor de entrada inicia o cronômetro. Também ignora a entrada quando o sensor
   // de saída já está cortado (é um carro na contramão terminando de passar).
+  if (trapState == IDLE && !armado) return;   // ainda é o carro anterior
   if (trapState == IDLE && sentido != 0) {
     if ((sensor == 'A' && sentido == 2) || (sensor == 'B' && sentido == 1)) return;
     if ((sensor == 'A' && isBlockedB) || (sensor == 'B' && isBlockedA)) return;
@@ -456,30 +519,30 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
     // Ida (1->2): desconta o atraso do Sensor 2 em relação ao Sensor 1
     long corrigido = (long)(instantMicros - triggerMicrosA) - (long)(sensorLagMs * 1000.0f);
     unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
-    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
-    }
-    trapState = IDLE;
-    isBlockedA = false;
-    isBlockedB = false;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
+    // Mesmo carro: o 1º feixe tem que continuar cortado quando a frente chega no 2º
+    if (!isBlockedA) rejeita(F("feixe 1 liberou antes do 2 (nao e o mesmo carro)"), 0);
+    else if (deltaMicros > 400 && deltaMicros <= timeoutMicros) finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
+    encerraPassagem();
   } else if (trapState == WAITING_A && sensor == 'A') {
     // Volta (2->1): soma o atraso do Sensor 2 (o cronômetro começou atrasado)
     long corrigido = (long)(instantMicros - triggerMicrosB) + (long)(sensorLagMs * 1000.0f);
     unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
-    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
-    }
-    trapState = IDLE;
-    isBlockedA = false;
-    isBlockedB = false;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
+    if (!isBlockedB) rejeita(F("feixe 2 liberou antes do 1 (nao e o mesmo carro)"), 0);
+    else if (deltaMicros > 400 && deltaMicros <= timeoutMicros) finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
+    encerraPassagem();
   }
 }
 
 void onSensorCleared(char sensor, unsigned long instantMicros) {
   if (sensor == 'A') clearMicrosA = instantMicros;
   else clearMicrosB = instantMicros;
+
+  // O feixe de entrada liberou antes de a frente chegar no de saída: não era um carro (ruído, folha,
+  // pássaro). Cancela sem medir e continua armado para o carro de verdade.
+  if ((trapState == WAITING_B && sensor == 'A') || (trapState == WAITING_A && sensor == 'B')) {
+    trapState = IDLE;
+    if (!cameraOnly) OUT.println(F("{\"type\":\"REJECT\",\"reason\":\"corte curto no feixe de entrada (nao era carro)\",\"kmh\":0}"));
+  }
 
   if (!isBlockedA && !isBlockedB) {
     digitalWrite(PIN_LED_ONBOARD, LOW);
@@ -504,10 +567,14 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
         if (idx < totalLen) break;
 
         if (calcCRC(buf, totalLen - 1) == buf[totalLen - 1]) {
+          // Horário em que o pacote terminou de chegar (desconta os bytes que vieram depois dele)
+          unsigned long pktMicros = micros() - (unsigned long)port.available() * US_POR_BYTE;
           bool isValid = ((buf[4] | (buf[5] << 8)) == 1);
           uint16_t rawDist = buf[6] | (buf[7] << 8);
           float distM = (float)rawDist / 10.0f; // decímetros para metros
 
+          if (sensorName == 'A') { ultimoPacoteMsA = millis(); tentativasA = 0; }
+          else { ultimoPacoteMsB = millis(); tentativasB = 0; }
           if (sensorName == 'A') {
             currentDistA = distM;
             currentValidA = isValid;
@@ -537,7 +604,7 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           if (blocked) {
             // Guarda o timestamp exato do 1º pacote do corte
             if (countBlocked == 0) {
-              pendingMicros = micros();
+              pendingMicros = pktMicros;
               if (sensorName == 'A') pendingDistA = isValid ? distM : 0.0f;
               else pendingDistB = isValid ? distM : 0.0f;
             }
@@ -551,11 +618,21 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
             }
           } else {
             countBlocked = 0;
+            uint8_t &countClear = (sensorName == 'A') ? countClearA : countClearB;
+            unsigned long &pendingClear = (sensorName == 'A') ? pendingClearA : pendingClearB;
             if (isBlocked && isValid && distM >= cutoff) {
-              isBlocked = false;
-              onSensorCleared(sensorName, micros());
+              // Libera só depois de filterSamplesRequired pacotes livres seguidos (um reflexo do vidro
+              // ou um vão curto na lataria não conta como fim do carro)
+              if (countClear == 0) pendingClear = pktMicros;
+              if (countClear < 255) countClear++;
+              if (countClear >= filterSamplesRequired) {
+                isBlocked = false;
+                countClear = 0;
+                onSensorCleared(sensorName, pendingClear);
+              }
             }
           }
+          if (blocked) { if (sensorName == 'A') countClearA = 0; else countClearB = 0; }
         }
         uint8_t rem = idx - totalLen;
         memmove(buf, buf + totalLen, rem);
@@ -571,7 +648,15 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
 // Processamento de comandos vindos do Computador / Web App pela Porta de Programação
 void processSerialCommands() {
   while (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
+    char ch = (char)Serial.read();
+    if (ch != '\n' && ch != '\r') {
+      if (cmdLen < sizeof(cmdBuf) - 1) cmdBuf[cmdLen++] = ch;
+      continue;
+    }
+    if (cmdLen == 0) continue;
+    cmdBuf[cmdLen] = 0;
+    cmdLen = 0;
+    String cmd(cmdBuf);
     cmd.trim();
     if (cmd.length() == 0) continue;
 
@@ -799,6 +884,7 @@ void setup() {
 
   delay(200);
   wakeSensors();
+  ultimoPacoteMsA = ultimoPacoteMsB = millis();
 }
 
 // LIMPA O BUFFER: com a medição parada, se um laser acumulou mais de ~5 pacotes (dados velhos),
@@ -813,6 +899,20 @@ void limpaBufferAtrasado(Stream &port, uint8_t &idx, uint8_t countBlocked) {
 }
 
 void loop() {
+  watchdogReset();
+  unsigned long agoraMs = millis();
+  if (alarmeAteMs && (long)(agoraMs - alarmeAteMs) >= 0) {
+    alarmeAteMs = 0;
+    digitalWrite(PIN_ALARM, LOW);
+    if (trapState == IDLE) digitalWrite(PIN_LED_ONBOARD, LOW);
+  }
+  // Sensor mudo (sem pacote): reativa, no máximo a cada 1,5 s
+  if (agoraMs - ultimoPacoteMsA > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsA > 1500) {
+    ultimaTentativaMsA = agoraMs; reativaSensor('A'); idxA = 0;
+  }
+  if (agoraMs - ultimoPacoteMsB > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsB > 1500) {
+    ultimaTentativaMsB = agoraMs; reativaSensor('B'); idxB = 0;
+  }
   // Saída sem travar e envio para a câmera das velocidades cujo atraso já passou
   txq.pump();
   processaEnviosCamera();
@@ -830,15 +930,21 @@ void loop() {
   // 3. Processa comandos recebidos do computador pela Porta de Programação
   processSerialCommands();
 
+  // Rearme: os dois feixes livres por REARME_MS
+  if (!armado && trapState == IDLE) {
+    if (isBlockedA || isBlockedB) livresDesdeMs = millis();
+    else if (millis() - livresDesdeMs >= REARME_MS) armado = true;
+  } else if (armado) {
+    livresDesdeMs = millis();
+  }
+
   // 4. Watchdog de Timeout de Passagem Incompleta (5 segundos)
   if (trapState == WAITING_B && (micros() - triggerMicrosA > timeoutMicros)) {
     if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
-    trapState = IDLE;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
+    encerraPassagem();
   } else if (trapState == WAITING_A && (micros() - triggerMicrosB > timeoutMicros)) {
     if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
-    trapState = IDLE;
-    digitalWrite(PIN_LED_ONBOARD, LOW);
+    encerraPassagem();
   }
 
   // Modo silencioso / só câmera: pula taxa e telemetria (nem monta o texto)

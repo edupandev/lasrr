@@ -8,7 +8,7 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 
 ## Qual programa gravar no Arduino Due
 
-- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com saída `V+XXX.0` para a câmera depois do atraso da foto, modo só câmera, saída serial sem travar, sentido configurável (A → B ou B → A), modo silencioso depois de capturar o fundo, limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
+- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com saída `V+XXX.0` para a câmera depois do atraso da foto, modo só câmera, saída serial sem travar, mesmo ponto do carro nos dois feixes (só a frente de um carro novo inicia a medição; cortes curtos e leituras fora de 3–250 km/h são descartados), antitravamento (watchdog de 4 s, sensor mudo é reativado e, se preciso, religado pelo PWR_EN), sentido configurável (A → B ou B → A), modo silencioso depois de capturar o fundo, limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
 - `arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino`: versão alternativa, com leitura intercalada dos sensores, rearme com os dois feixes livres e descarte de passagens em que frente e traseira não conferem.
 
 Os dois precisam da biblioteca **DueFlashStorage** e funcionam com o mesmo `index.html`.
@@ -154,3 +154,13 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 | `k` | Mostra a configuração atual em JSON (`CONFIG_ALL`) | `k` |
 | `x` | Apaga a configuração salva (volta ao padrão ao religar) | `x` |
 | `?` | Exibe o menu de ajuda com todos os comandos | `?` |
+
+## Precisão: distância entre os sensores
+
+Os lasers mandam uma leitura a cada ~2 ms (490 Hz), então a frente do carro pode ser vista até 2 ms depois de cortar o feixe. Esse erro de tempo pesa menos quanto maior for Δs. Simulação do `laser/laser.ino` com 34 carros de 20 a 120 km/h:
+
+| Δs | Maior erro |
+|---|---|
+| 0,5 m | ~7 % |
+| 1,0 m | ~5 % |
+| 2,0 m | ~2 % |
