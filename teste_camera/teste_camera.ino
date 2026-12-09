@@ -1,24 +1,22 @@
 /*
  * ==============================================================================
- * TESTE DE CÂMERA — DISPARO DIRETO NO 1º CORTE (ENVIA 30 km/h FIXO)
+ * TESTE DE CÂMERA — DISPARO DIRETO ABAIXO DE 8 m (SENSOR A -> 30 km/h)
  * Plataforma: ARDUINO DUE (ARM Cortex-M3 @ 84 MHz - Atmel SAM3X8E)
- * Sensores: 1x ou 2x Meskernel PTFH LiDAR (UART 115200 bps)
+ * Sensor: Meskernel PTFH LiDAR no Sensor A (Serial2, UART 115200 bps)
  * Saída para a Câmera: Porta de Programação USB (Serial a 115200 bps)
  * ==============================================================================
  *
- * PARA QUE SERVE:
- *   - Assim que 1 sensor acusar 1 leitura de corte (sem esperar várias leituras),
+ * COMO FUNCIONA:
+ *   - Lê somente o Sensor A (Serial2) por padrão.
+ *   - Assim que 1 leitura válida ficar abaixo de 8,00 m (0,05 m .. 7,99 m),
  *     envia "V+030.0\r\n" direto para a câmera.
- *   - Ideal para testar exatamente onde o carro está saindo na foto.
- *   - Já nasce em modo SÓ CÂMERA (manda apenas "V+030.0\r\n", sem lixo na serial)
- *     e captura o fundo sozinho ao ligar se nada tiver sido salvo na memória.
- *   - Funciona tanto apontado para o chão/parede (com fundo) quanto apontado
- *     para o aberto (sem eco na pista vazia: dispara com qualquer objeto < 10 m).
- *   - Dispara 1 vez por passagem e rearma após o feixe liberar + intervalo mínimo.
+ *   - Leituras >= 8,00 m ou "sem eco" (~6000 m) são tratadas como pista livre
+ *     (não depende de capturar fundo e evita disparo falso).
+ *   - Dispara 1 vez por passagem e rearma quando voltar a ficar livre + cooldown.
  *
  * MAPA DE PINOS:
  * ------------------------------------------------------------------------------
- * SENSOR A (Feixe A):
+ * SENSOR A (Feixe A — padrão):
  *   - VCC    --> 3.3V
  *   - GND    --> GND
  *   - TX     --> Arduino Due Pino 17 (RX2)
@@ -26,7 +24,7 @@
  *   - PWR_EN --> Arduino Due Pino 2  (D2)
  *   - Porta Serial no Due: Serial2
  *
- * SENSOR B (Feixe B):
+ * SENSOR B (opcional, se mudar para m2 ou m0):
  *   - VCC    --> 3.3V
  *   - GND    --> GND
  *   - TX     --> Arduino Due Pino 15 (RX3)
@@ -39,17 +37,17 @@
  *   - Pino 4  --> Pulso digital de 150 ms no disparo (3.3V)
  *
  * COMANDOS OPCIONAIS PELO MONITOR SERIAL (115200 bps):
- *   - c0       : liga o log no Monitor Serial (distâncias, fundo + disparos)
+ *   - c0       : liga o log no Monitor Serial (distância ao vivo + disparos)
  *   - c        : volta ao modo só câmera (envia apenas "V+030.0\r\n")
- *   - m0/m1/m2 : m0 = qualquer sensor (A ou B) | m1 = só A | m2 = só B
- *   - y<ms>    : atraso antes de mandar para a câmera (ex: y0, y300, y900)
- *   - b        : captura o fundo atual
- *   - t<m>     : tolerância de corte em metros (ex: t0.30 ou t0.50)
- *   - r<ms>    : intervalo mínimo entre disparos (ex: r800, r1000)
+ *   - d<m>     : distância de disparo em metros (padrão 8.00, ex: d8.0 ou d6.5)
+ *   - y<ms>    : atraso antes de mandar para a câmera (padrão 0, ex: y300, y500)
+ *   - r<ms>    : intervalo mínimo entre disparos (padrão 800, ex: r1000)
+ *   - m1/m2/m0 : m1 = só A (padrão) | m2 = só B | m0 = qualquer um (A ou B)
  *   - vel<kmh> : muda a velocidade fixa enviada (padrão 30)
  *   - disparo  : envia um "V+030.0\r\n" agora para testar a câmera
  *   - s / cs   : salva na memória (cs já salva em modo só câmera)
- *   - x        : apaga memória salva (ao religar, captura o fundo sozinho)
+ *   - k / x    : mostra status / apaga memória salva
+ *   - w / p    : acorda / reinicia alimentação dos sensores
  *   - ?        : mostra ajuda e configuração atual
  * ==============================================================================
  */
@@ -61,24 +59,21 @@
 // Qual sensor dispara a câmera:
 //   1 = Só Sensor A (Serial2) — PADRÃO
 //   2 = Só Sensor B (Serial3)
-//   0 = Qualquer um dos dois (A ou B) — 1 disparo por carro, no primeiro que cortar
+//   0 = Qualquer um dos dois (A ou B) — 1 disparo por carro
 #define SENSOR_DISPARO_PADRAO 1
+
+// Distância máxima em metros para disparar a captura:
+// qualquer leitura válida ABAIXO deste valor dispara na hora!
+#define DISTANCIA_DISPARO_PADRAO_M 8.00f
 
 // Velocidade fixa enviada para a câmera (km/h) -> gera "V+030.0\r\n"
 #define VELOCIDADE_TESTE_KMH 30
 
-// Atraso (ms) entre o corte do laser e o envio para a câmera.
-// 0 = envia na hora do corte.
+// Atraso (ms) entre o corte e o envio para a câmera (0 = envia na hora).
 #define ATRASO_CAMERA_PADRAO_MS 0
 
-// Tolerância de corte em metros (quanto precisa aproximar do fundo para disparar).
-#define TOLERANCIA_PADRAO_M 0.30f
-
-// Distância máxima (m) para disparar quando o sensor está apontado para o aberto (sem fundo).
-#define DIST_SEM_FUNDO_M 10.0f
-
 // true = manda APENAS "V+030.0\r\n" na Porta de Programação (pronto para ligar direto na câmera).
-// Envie c0 no Monitor Serial se quiser ver as distâncias e o log.
+// Envie c0 no Monitor Serial se quiser ver a distância e o log.
 #define SO_CAMERA_PADRAO true
 
 // Tempo mínimo (ms) entre um disparo e o próximo (evita foto dupla no mesmo carro).
@@ -112,18 +107,12 @@ class TxQueue : public Print {
 
 struct SavedConfig {
   uint32_t magic;
-  float bgDistA;
-  float tolA;
-  float bgDistB;
-  float tolB;
-  uint8_t hasBgA;
-  uint8_t hasBgB;
-  uint8_t sensorMode;        // 0 = qualquer (A ou B), 1 = só A, 2 = só B
+  float triggerDistMeters;
+  uint8_t sensorMode;        // 1 = só A, 2 = só B, 0 = qualquer (A ou B)
   uint8_t cameraOnly;
   uint16_t cameraDelayMs;
   uint16_t rearmCooldownMs;
   uint16_t testSpeedKmH;
-  uint16_t reservado;
   uint32_t checksum;
 };
 
@@ -160,24 +149,18 @@ const int PIN_LED_ONBOARD = 13; // LED nativo do Arduino Due
 
 // --- PARÂMETROS CONFIGURÁVEIS ---
 uint8_t sensorMode            = SENSOR_DISPARO_PADRAO;
+float triggerDistMeters       = DISTANCIA_DISPARO_PADRAO_M;
 uint16_t testSpeedKmH         = VELOCIDADE_TESTE_KMH;
 unsigned long cameraDelayMs   = ATRASO_CAMERA_PADRAO_MS;
 unsigned long rearmCooldownMs = COOLDOWN_DISPARO_PADRAO_MS;
 bool cameraOnly               = SO_CAMERA_PADRAO;
 
-float bgDistA = 0.0f;
-float tolA    = TOLERANCIA_PADRAO_M;
-bool hasBgA   = false;
-
-float bgDistB = 0.0f;
-float tolB    = TOLERANCIA_PADRAO_M;
-bool hasBgB   = false;
-
-const float MAX_VALID_DIST_M         = 150.0f; // Acima disso (~6000 m) é "sem eco"
-const unsigned long SENSOR_STALE_MS  = 3000UL; // Se um sensor calar, solta bloqueio e tenta acordar
+const float MIN_VALID_DIST_M        = 0.04f;  // Descarta zero/lixo colado na lente
+const float MAX_VALID_DIST_M        = 150.0f; // Acima disso (~6000 m) é "sem eco"
+const unsigned long SENSOR_STALE_MS = 3000UL; // Se o sensor calar, solta bloqueio e tenta acordar
 
 // Memória flash do Due
-const uint32_t CFG_MAGIC = 0x54434132UL; // "TCA2"
+const uint32_t CFG_MAGIC = 0x54434133UL; // "TCA3"
 const uint32_t CFG_ADDR  = 0;
 bool configLoadedFromFlash = false;
 
@@ -216,12 +199,9 @@ bool loadConfig() {
   memcpy(&c, flashStore.readAddress(CFG_ADDR), sizeof(c));
   if (c.magic != CFG_MAGIC || c.checksum != configChecksum(c)) return false;
 
-  if (c.bgDistA > 0.1f && c.bgDistA < MAX_VALID_DIST_M) bgDistA = c.bgDistA;
-  if (c.bgDistB > 0.1f && c.bgDistB < MAX_VALID_DIST_M) bgDistB = c.bgDistB;
-  hasBgA = (c.hasBgA != 0) && (bgDistA > 0.30f && bgDistA < MAX_VALID_DIST_M);
-  hasBgB = (c.hasBgB != 0) && (bgDistB > 0.30f && bgDistB < MAX_VALID_DIST_M);
-  if (c.tolA >= 0.05f && c.tolA <= 5.0f) tolA = c.tolA;
-  if (c.tolB >= 0.05f && c.tolB <= 5.0f) tolB = c.tolB;
+  if (c.triggerDistMeters >= 0.20f && c.triggerDistMeters <= MAX_VALID_DIST_M) {
+    triggerDistMeters = c.triggerDistMeters;
+  }
   if (c.sensorMode <= 2) sensorMode = c.sensorMode;
   cameraOnly = (c.cameraOnly != 0);
   if (c.cameraDelayMs <= 10000) cameraDelayMs = c.cameraDelayMs;
@@ -234,12 +214,7 @@ bool saveConfig(bool camFlag) {
   SavedConfig c;
   memset(&c, 0, sizeof(c));
   c.magic = CFG_MAGIC;
-  c.bgDistA = bgDistA;
-  c.tolA = tolA;
-  c.bgDistB = bgDistB;
-  c.tolB = tolB;
-  c.hasBgA = hasBgA ? 1 : 0;
-  c.hasBgB = hasBgB ? 1 : 0;
+  c.triggerDistMeters = triggerDistMeters;
   c.sensorMode = sensorMode;
   c.cameraOnly = camFlag ? 1 : 0;
   c.cameraDelayMs = (uint16_t)cameraDelayMs;
@@ -268,7 +243,8 @@ const __FlashStringHelper *modeText(uint8_t m) {
 }
 
 void printStatus(Print &out) {
-  out.print(F("[TESTE CAMERA] disparo=DIRETO (1 leitura) | sensor=")); out.print(modeText(sensorMode));
+  out.print(F("[TESTE CAMERA] disparo < ")); out.print(triggerDistMeters, 2);
+  out.print(F("m (1 leitura) | sensor=")); out.print(modeText(sensorMode));
   out.print(F(" | vel=V+"));
   if (testSpeedKmH < 100) out.print('0');
   if (testSpeedKmH < 10) out.print('0');
@@ -276,27 +252,23 @@ void printStatus(Print &out) {
   out.print(F(" | atraso=")); out.print(cameraDelayMs); out.print(F("ms"));
   out.print(F(" | cooldown=")); out.print(rearmCooldownMs); out.print(F("ms"));
   out.print(F(" | soCamera=")); out.print(cameraOnly ? F("SIM") : F("NAO"));
-  out.print(F(" | bgA=")); if (hasBgA) { out.print(bgDistA, 2); out.print('m'); } else out.print(F("aberto"));
-  out.print(F(" bgB=")); if (hasBgB) { out.print(bgDistB, 2); out.print('m'); } else out.print(F("aberto"));
-  out.print(F(" tol=")); out.print(tolA, 2); out.print('m');
   out.print(F(" | disparos=")); out.println(triggerCount);
 }
 
 void printHelp(Print &out) {
-  out.println(F("\n--- TESTE DE CAMERA (DISPARO DIRETO -> 30 km/h) ---"));
-  out.println(F("  c0         -> Mostra distancias, fundo e disparos no Monitor Serial"));
+  out.println(F("\n--- TESTE DE CAMERA (< 8.00 m -> 30 km/h) ---"));
+  out.println(F("  c0         -> Mostra distancia ao vivo e disparos no Monitor Serial"));
   out.println(F("  c          -> Modo so camera (envia apenas V+030.0)"));
-  out.println(F("  m0/m1/m2   -> m0=Qualquer (A ou B) | m1=So A | m2=So B"));
-  out.println(F("  y<ms>      -> Atraso do envio para a camera (ex: y0, y300, y900)"));
-  out.println(F("  b          -> Captura o fundo atual"));
-  out.println(F("  t<m>       -> Tolerancia de corte em metros (ex: t0.30, t0.50)"));
+  out.println(F("  d<m>       -> Distancia de disparo em metros (ex: d8.0, d6.5)"));
+  out.println(F("  y<ms>      -> Atraso do envio para a camera (ex: y0, y300, y500)"));
   out.println(F("  r<ms>      -> Intervalo minimo entre disparos (ex: r800)"));
+  out.println(F("  m1/m2/m0   -> m1=So A (padrao) | m2=So B | m0=Qualquer (A ou B)"));
   out.println(F("  vel<kmh>   -> Velocidade fixa enviada (padrao 30)"));
   out.println(F("  disparo    -> Manda um V+030.0 agora para testar a camera"));
   out.println(F("  s / cs     -> Salva na memoria (cs salva em modo so camera)"));
   out.println(F("  k / x      -> Mostra status / apaga memoria salva"));
   out.println(F("  w / p      -> Acorda / reinicia alimentacao dos sensores"));
-  out.println(F("---------------------------------------------------\n"));
+  out.println(F("---------------------------------------------\n"));
   printStatus(out);
 }
 
@@ -373,97 +345,7 @@ void powerCycleSensors() {
   wakeSensors();
 }
 
-// Lê um pacote PTFH do buffer sem acionar disparo (usado na captura automática de fundo no boot)
-bool readOneSample(Stream &port, SensorChannel &ch, float &distOut) {
-  while (port.available()) {
-    uint8_t b = port.read();
-    if (ch.idx < BUF_SIZE) ch.buf[ch.idx++] = b;
-    else {
-      memmove(ch.buf, ch.buf + 1, BUF_SIZE - 1);
-      ch.buf[BUF_SIZE - 1] = b;
-    }
-
-    while (ch.idx >= 2) {
-      if (ch.buf[0] == 0xFB && ch.buf[1] == 0x03) {
-        if (ch.idx < 4) break;
-        uint8_t payloadLen = ch.buf[3];
-        uint8_t totalLen = 4 + payloadLen + 1;
-        if (ch.idx < totalLen) break;
-
-        bool gotValid = false;
-        if (calcCRC(ch.buf, totalLen - 1) == ch.buf[totalLen - 1]) {
-          bool isValid = ((ch.buf[4] | (ch.buf[5] << 8)) == 1);
-          uint16_t rawDist = ch.buf[6] | (ch.buf[7] << 8);
-          float distM = (float)rawDist / 10.0f;
-          ch.lastPacketMs = millis();
-          if (isValid && distM > 0.10f && distM < MAX_VALID_DIST_M) {
-            distOut = distM;
-            ch.currentDist = distM;
-            ch.currentValid = true;
-            gotValid = true;
-          }
-        }
-        uint8_t rem = ch.idx - totalLen;
-        memmove(ch.buf, ch.buf + totalLen, rem);
-        ch.idx = rem;
-        if (gotValid) return true;
-      } else {
-        memmove(ch.buf, ch.buf + 1, ch.idx - 1);
-        ch.idx--;
-      }
-    }
-  }
-  return false;
-}
-
-float computeMedian(float *arr, uint8_t n) {
-  for (uint8_t i = 1; i < n; i++) {
-    float key = arr[i];
-    int j = (int)i - 1;
-    while (j >= 0 && arr[j] > key) {
-      arr[j + 1] = arr[j];
-      j--;
-    }
-    arr[j + 1] = key;
-  }
-  return arr[n / 2];
-}
-
-// Captura automática de fundo no boot quando não há nada salvo na flash
-void autoCaptureBackground() {
-  const uint8_t MAX_S = 35;
-  float sampA[MAX_S], sampB[MAX_S];
-  uint8_t nA = 0, nB = 0;
-
-  delay(150);
-  unsigned long startMs = millis();
-  while (millis() - startMs < 1200UL) {
-    float d = 0.0f;
-    if (sensorEnabled('A') && nA < MAX_S && readOneSample(Serial2, chA, d)) sampA[nA++] = d;
-    if (sensorEnabled('B') && nB < MAX_S && readOneSample(Serial3, chB, d)) sampB[nB++] = d;
-    bool doneA = !sensorEnabled('A') || (nA >= MAX_S);
-    bool doneB = !sensorEnabled('B') || (nB >= MAX_S);
-    if (doneA && doneB) break;
-  }
-
-  if (nA >= 3) {
-    bgDistA = computeMedian(sampA, nA);
-    hasBgA = true;
-  } else {
-    bgDistA = 0.0f;
-    hasBgA = false;
-  }
-
-  if (nB >= 3) {
-    bgDistB = computeMedian(sampB, nB);
-    hasBgB = true;
-  } else {
-    bgDistB = 0.0f;
-    hasBgB = false;
-  }
-}
-
-void triggerCamera(char sensorId, float distM, float bg, bool hasBg) {
+void triggerCamera(char sensorId, float distM) {
   armed = false;
   lastTriggerMillis = millis();
   triggerCount++;
@@ -479,9 +361,8 @@ void triggerCamera(char sensorId, float distM, float bg, bool hasBg) {
     OUT.print(F("[DISPARO #")); OUT.print(triggerCount);
     OUT.print(F("] Sensor ")); OUT.print(sensorId);
     OUT.print(F(" | dist=")); OUT.print(distM, 2);
-    OUT.print(F("m (fundo "));
-    if (hasBg) { OUT.print(bg, 2); OUT.print('m'); } else OUT.print(F("aberto"));
-    OUT.print(F(") | enviando V+"));
+    OUT.print(F("m (< ")); OUT.print(triggerDistMeters, 2);
+    OUT.print(F("m) | enviando V+"));
     if (testSpeedKmH < 100) OUT.print('0');
     if (testSpeedKmH < 10) OUT.print('0');
     OUT.print(testSpeedKmH); OUT.print(F(".0"));
@@ -492,7 +373,7 @@ void triggerCamera(char sensorId, float distM, float bg, bool hasBg) {
   }
 }
 
-void parseSensorStream(Stream &port, SensorChannel &ch, float bg, float tol, bool hasBg) {
+void parseSensorStream(Stream &port, SensorChannel &ch) {
   while (port.available()) {
     uint8_t b = port.read();
     if (ch.idx < BUF_SIZE) ch.buf[ch.idx++] = b;
@@ -523,21 +404,12 @@ void parseSensorStream(Stream &port, SensorChannel &ch, float bg, float tol, boo
           ch.packetCount++;
           ch.lastPacketMs = millis();
 
-          // Disparo DIRETO na primeira leitura que cortar o feixe (sem esperar várias leituras)
-          bool blocked = false;
-          if (hasBg) {
-            float cutoff = bg - tol;
-            bool isCloser = (isValid && distM > 0.04f && distM < cutoff);
-            bool isNoEcho = (!isValid || distM <= 0.04f);
-            blocked = isCloser || isNoEcho;
-          } else {
-            // Sem fundo (apontado pro aberto): qualquer objeto válido até DIST_SEM_FUNDO_M corta direto
-            blocked = (isValid && distM > 0.04f && distM < DIST_SEM_FUNDO_M);
-          }
-
+          // Regra direta: abaixou de triggerDistMeters (padrão 8,00 m) -> dispara na hora!
+          bool blocked = (isValid && distM > MIN_VALID_DIST_M && distM < triggerDistMeters);
           ch.isBlocked = blocked;
+
           if (blocked && armed && sensorEnabled(ch.id)) {
-            triggerCamera(ch.id, distM, bg, hasBg);
+            triggerCamera(ch.id, distM);
           }
         }
         uint8_t rem = ch.idx - totalLen;
@@ -564,44 +436,27 @@ void executeCommand(String cmd) {
     txq.drain();
     cameraOnly = true;
   }
+  else if (cmd.equalsIgnoreCase("disparo")) {
+    enviaVelocidade((int)testSpeedKmH);
+    if (!cameraOnly) OUT.println(F("[TESTE CAMERA] Disparo manual enviado."));
+  }
+  else if ((cmd.startsWith("d") || cmd.startsWith("D")) && cmd.length() > 1 && isdigit((unsigned char)cmd.charAt(1))) {
+    float v = cmd.substring(1).toFloat();
+    if (v >= 0.20f && v <= MAX_VALID_DIST_M) {
+      triggerDistMeters = v;
+      OUT.print(F("[TESTE CAMERA] Distancia de disparo: < "));
+      OUT.print(triggerDistMeters, 2); OUT.println(F(" m"));
+    }
+  }
   else if (cmd.equalsIgnoreCase("m0") || cmd.equalsIgnoreCase("m1") || cmd.equalsIgnoreCase("m2")) {
     sensorMode = (uint8_t)(cmd.charAt(1) - '0');
     OUT.print(F("[TESTE CAMERA] Sensor: ")); OUT.println(modeText(sensorMode));
-  }
-  else if (cmd.equalsIgnoreCase("b")) {
-    if (chA.currentValid && chA.currentDist > 0.1f && chA.currentDist < MAX_VALID_DIST_M) {
-      bgDistA = chA.currentDist;
-      hasBgA = true;
-    } else if (chA.lastPacketMs > 0) {
-      bgDistA = 0.0f;
-      hasBgA = false;
-    }
-    if (chB.currentValid && chB.currentDist > 0.1f && chB.currentDist < MAX_VALID_DIST_M) {
-      bgDistB = chB.currentDist;
-      hasBgB = true;
-    } else if (chB.lastPacketMs > 0) {
-      bgDistB = 0.0f;
-      hasBgB = false;
-    }
-    OUT.print(F("[TESTE CAMERA] Fundo capturado: A="));
-    if (hasBgA) { OUT.print(bgDistA, 2); OUT.print('m'); } else OUT.print(F("aberto"));
-    OUT.print(F(" | B="));
-    if (hasBgB) { OUT.print(bgDistB, 2); OUT.print('m'); } else OUT.print(F("aberto"));
-    OUT.println();
   }
   else if ((cmd.startsWith("y") || cmd.startsWith("Y")) && cmd.length() > 1 && isdigit((unsigned char)cmd.charAt(1))) {
     long v = cmd.substring(1).toInt();
     if (v >= 0 && v <= 10000) {
       cameraDelayMs = (unsigned long)v;
       OUT.print(F("[TESTE CAMERA] Atraso da camera: ")); OUT.print(cameraDelayMs); OUT.println(F(" ms"));
-    }
-  }
-  else if ((cmd.startsWith("t") || cmd.startsWith("T")) && cmd.length() > 1) {
-    float v = cmd.substring(1).toFloat();
-    if (v >= 0.05f && v <= 5.0f) {
-      tolA = v;
-      tolB = v;
-      OUT.print(F("[TESTE CAMERA] Tolerancia: ")); OUT.print(v, 2); OUT.println(F(" m"));
     }
   }
   else if ((cmd.startsWith("r") || cmd.startsWith("R")) && cmd.length() > 1 && isdigit((unsigned char)cmd.charAt(1))) {
@@ -618,10 +473,6 @@ void executeCommand(String cmd) {
       testSpeedKmH = (uint16_t)v;
       OUT.print(F("[TESTE CAMERA] Velocidade fixa: ")); OUT.print(testSpeedKmH); OUT.println(F(" km/h"));
     }
-  }
-  else if (cmd.equalsIgnoreCase("disparo")) {
-    enviaVelocidade((int)testSpeedKmH);
-    if (!cameraOnly) OUT.println(F("[TESTE CAMERA] Disparo manual enviado."));
   }
   else if (cmd.equalsIgnoreCase("s")) {
     bool ok = saveConfig(cameraOnly);
@@ -642,7 +493,7 @@ void executeCommand(String cmd) {
     memset(&c, 0xFF, sizeof(c));
     flashStore.write(CFG_ADDR, (byte *)&c, sizeof(c));
     configLoadedFromFlash = false;
-    OUT.println(F("[TESTE CAMERA] Configuracao apagada (proximo boot captura fundo automatico)."));
+    OUT.println(F("[TESTE CAMERA] Configuracao apagada (proximo boot volta aos padroes)."));
   }
   else if (cmd.equalsIgnoreCase("w")) {
     wakeSensors();
@@ -707,10 +558,6 @@ void setup() {
   delay(200);
   wakeSensors();
 
-  if (!configLoadedFromFlash) {
-    autoCaptureBackground();
-  }
-
   unsigned long nowMs = millis();
   chA.lastWakeMs = nowMs;
   chB.lastWakeMs = nowMs;
@@ -718,7 +565,7 @@ void setup() {
   blinkReady();
 
   if (!cameraOnly) {
-    OUT.println(F("\n[TESTE CAMERA] Pronto (disparo direto)! Envie '?' para comandos."));
+    OUT.println(F("\n[TESTE CAMERA] Pronto (< 8.00 m -> V+030.0)! Envie '?' para comandos."));
     printStatus(OUT);
   }
 }
@@ -727,14 +574,14 @@ void loop() {
   txq.pump();
   processaEnviosCamera();
 
-  if (sensorEnabled('A')) parseSensorStream(Serial2, chA, bgDistA, tolA, hasBgA);
-  if (sensorEnabled('B')) parseSensorStream(Serial3, chB, bgDistB, tolB, hasBgB);
+  if (sensorEnabled('A')) parseSensorStream(Serial2, chA);
+  if (sensorEnabled('B')) parseSensorStream(Serial3, chB);
 
   processSerialCommands();
 
   unsigned long nowMs = millis();
 
-  // Se o sensor ativo parar de mandar pacotes (ou não acordou no boot), solta bloqueio e tenta acordar sem travar
+  // Se o sensor ativo parar de mandar pacotes, solta bloqueio e tenta acordar sem travar
   if (sensorEnabled('A') && (nowMs - chA.lastPacketMs > SENSOR_STALE_MS)) {
     chA.isBlocked = false;
     if (nowMs - chA.lastWakeMs >= SENSOR_STALE_MS) {
@@ -759,7 +606,7 @@ void loop() {
     }
   }
 
-  // Rearme simples: liberou o feixe e passou o cooldown -> armado para o próximo veículo
+  // Rearme simples: leitura voltou >= 8,00 m (ou sem eco) e passou o cooldown -> armado
   if (!armed) {
     bool activeBlocked = (sensorEnabled('A') && chA.isBlocked) || (sensorEnabled('B') && chB.isBlocked);
     if (!activeBlocked && (nowMs - lastTriggerMillis) >= rearmCooldownMs) {
@@ -783,13 +630,9 @@ void loop() {
     lastLogMillis = nowMs;
     OUT.print(F("DIST A="));
     if (chA.currentValid) OUT.print(chA.currentDist, 2); else OUT.print(F("-"));
-    OUT.print(F("m (bg=")); if (hasBgA) OUT.print(bgDistA, 2); else OUT.print(F("aberto"));
-    OUT.print(F(", ")); OUT.print(chA.isBlocked ? F("CORTE") : F("livre"));
-    OUT.print(F(", ")); OUT.print((int)chA.rateHz); OUT.print(F("Hz) | B="));
-    if (chB.currentValid) OUT.print(chB.currentDist, 2); else OUT.print(F("-"));
-    OUT.print(F("m (bg=")); if (hasBgB) OUT.print(bgDistB, 2); else OUT.print(F("aberto"));
-    OUT.print(F(", ")); OUT.print(chB.isBlocked ? F("CORTE") : F("livre"));
-    OUT.print(F(", ")); OUT.print((int)chB.rateHz); OUT.print(F("Hz) | "));
+    OUT.print(F("m (<")); OUT.print(triggerDistMeters, 2);
+    OUT.print(F("m, ")); OUT.print(chA.isBlocked ? F("CORTE") : F("livre"));
+    OUT.print(F(", ")); OUT.print((int)chA.rateHz); OUT.print(F("Hz) | "));
     OUT.println(armed ? F("ARMADO") : F("AGUARDANDO"));
   }
 }
