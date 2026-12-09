@@ -59,10 +59,10 @@
 
 // ===================== AJUSTES RÁPIDOS (mude aqui antes de gravar) =====================
 // Qual sensor dispara a câmera:
-//   0 = Qualquer um dos dois (A ou B) — 1 disparo por carro, no primeiro que cortar
-//   1 = Só Sensor A (Serial2)
+//   1 = Só Sensor A (Serial2) — PADRÃO
 //   2 = Só Sensor B (Serial3)
-#define SENSOR_DISPARO_PADRAO 0
+//   0 = Qualquer um dos dois (A ou B) — 1 disparo por carro, no primeiro que cortar
+#define SENSOR_DISPARO_PADRAO 1
 
 // Velocidade fixa enviada para a câmera (km/h) -> gera "V+030.0\r\n"
 #define VELOCIDADE_TESTE_KMH 30
@@ -439,9 +439,11 @@ void autoCaptureBackground() {
   unsigned long startMs = millis();
   while (millis() - startMs < 1200UL) {
     float d = 0.0f;
-    if (nA < MAX_S && readOneSample(Serial2, chA, d)) sampA[nA++] = d;
-    if (nB < MAX_S && readOneSample(Serial3, chB, d)) sampB[nB++] = d;
-    if (nA >= MAX_S && nB >= MAX_S) break;
+    if (sensorEnabled('A') && nA < MAX_S && readOneSample(Serial2, chA, d)) sampA[nA++] = d;
+    if (sensorEnabled('B') && nB < MAX_S && readOneSample(Serial3, chB, d)) sampB[nB++] = d;
+    bool doneA = !sensorEnabled('A') || (nA >= MAX_S);
+    bool doneB = !sensorEnabled('B') || (nB >= MAX_S);
+    if (doneA && doneB) break;
   }
 
   if (nA >= 3) {
@@ -725,22 +727,22 @@ void loop() {
   txq.pump();
   processaEnviosCamera();
 
-  parseSensorStream(Serial2, chA, bgDistA, tolA, hasBgA);
-  parseSensorStream(Serial3, chB, bgDistB, tolB, hasBgB);
+  if (sensorEnabled('A')) parseSensorStream(Serial2, chA, bgDistA, tolA, hasBgA);
+  if (sensorEnabled('B')) parseSensorStream(Serial3, chB, bgDistB, tolB, hasBgB);
 
   processSerialCommands();
 
   unsigned long nowMs = millis();
 
-  // Se um sensor parar de mandar pacotes (ou não acordou no boot), solta bloqueio e tenta acordar sem travar
-  if (nowMs - chA.lastPacketMs > SENSOR_STALE_MS) {
+  // Se o sensor ativo parar de mandar pacotes (ou não acordou no boot), solta bloqueio e tenta acordar sem travar
+  if (sensorEnabled('A') && (nowMs - chA.lastPacketMs > SENSOR_STALE_MS)) {
     chA.isBlocked = false;
     if (nowMs - chA.lastWakeMs >= SENSOR_STALE_MS) {
       chA.lastWakeMs = nowMs;
       nudgeSensor(Serial2);
     }
   }
-  if (nowMs - chB.lastPacketMs > SENSOR_STALE_MS) {
+  if (sensorEnabled('B') && (nowMs - chB.lastPacketMs > SENSOR_STALE_MS)) {
     chB.isBlocked = false;
     if (nowMs - chB.lastWakeMs >= SENSOR_STALE_MS) {
       chB.lastWakeMs = nowMs;
