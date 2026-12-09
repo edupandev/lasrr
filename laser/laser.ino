@@ -39,6 +39,14 @@
 
 DueFlashStorage flashStore;
 
+// Tipos usados como parâmetro de função ficam aqui no topo: a Arduino IDE declara as funções logo
+// no começo do arquivo, e o tipo precisa já existir nesse ponto.
+struct Amostra { uint32_t t; uint16_t dm; uint8_t ok; };
+struct Passagem {
+  bool usado; char entrada; uint32_t tE0; uint32_t dtBruto; unsigned long enviarMs;
+  float kmhFrente; uint32_t dtFrente; bool overspeed;
+};
+
 // ===================== AJUSTES RÁPIDOS (mude aqui antes de gravar) =====================
 // Sentido que conta: 1 = só A->B (Sensor 1 depois Sensor 2), 2 = só B->A, 0 = os dois sentidos.
 // Também dá para trocar pela serial (ab / ba / r0) e salvar ('s'); o salvo na memória vale mais.
@@ -423,7 +431,6 @@ void rejeita(const __FlashStringHelper *motivo, float kmh) {
 // diferente da leitura, então juntando todos o tempo sai bem mais exato que só o 1º corte.
 // Tudo em inteiros (o Due não tem unidade de ponto flutuante), ~5 ms de conta por passagem.
 #define RING_N 1024                       // ~2 s de leituras por laser
-struct Amostra { uint32_t t; uint16_t dm; uint8_t ok; };
 Amostra ringA[RING_N], ringB[RING_N];
 uint16_t headA = 0, headB = 0;
 
@@ -547,10 +554,6 @@ uint32_t refinaDelta(char entrada, uint32_t tE0, uint32_t dtBruto, uint32_t agor
 }
 
 // Passagens aguardando o envio (a conta do perfil é feita na hora do envio, com o carro já passado)
-struct Passagem {
-  bool usado; char entrada; uint32_t tE0; uint32_t dtBruto; unsigned long enviarMs;
-  float kmhFrente; uint32_t dtFrente; bool overspeed;
-};
 Passagem passagens[4];
 
 float kmhDe(uint32_t dtCorrigidoUs) { return trapDistanceMeters / ((float)dtCorrigidoUs / 1000000.0f) * 3.6f; }
