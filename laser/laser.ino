@@ -195,6 +195,9 @@ bool loadConfig() {
   maxSpeedLimitKmH = c.maxSpeedLimitKmH;
   bgDistA = c.bgDistA;  tolA = c.tolA;
   bgDistB = c.bgDistB;  tolB = c.tolB;
+  // fundo salvo a partir de uma leitura sem eco (~6000 m) não serve: volta ao padrão
+  if (!(bgDistA > 0.1f && bgDistA < 200.0f)) bgDistA = 4.00f;
+  if (!(bgDistB > 0.1f && bgDistB < 200.0f)) bgDistB = 4.00f;
   filterSamplesRequired = c.filterSamplesRequired;
   cameraOnly = c.cameraOnly != 0;
   if (c.cameraDelayMs <= 10000) ATRASO_CAMERA_MS = c.cameraDelayMs;
@@ -266,6 +269,13 @@ float pendingDistA = 0.0f, pendingDistB = 0.0f;
 float trigDistA = 0.0f, trigDistB = 0.0f;
 uint8_t countBlockedA = 0;
 uint8_t countBlockedB = 0;
+// Leituras sem eco: acima do alcance do PTFH ou bem além do fundo (o chão não fica mais longe que ele)
+const float DIST_MAX_M = 200.0f;
+const float DIST_ALEM_FUNDO_M = 2.0f;
+unsigned long semEcoA = 0, semEcoB = 0;   // contadores (telemetria)
+const uint8_t SEM_ECO_CORTE = 8;          // ~16 ms seguidos sem eco = corte (carro escuro)
+uint8_t semEcoSeguidosA = 0, semEcoSeguidosB = 0;
+unsigned long semEcoInicioA = 0, semEcoInicioB = 0;
 uint8_t countClearA = 0;          // pacotes livres seguidos (o feixe só libera depois de filterSamplesRequired)
 uint8_t countClearB = 0;
 unsigned long pendingClearA = 0, pendingClearB = 0;
@@ -573,6 +583,16 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           uint16_t rawDist = buf[6] | (buf[7] << 8);
           float distM = (float)rawDist / 10.0f; // decímetros para metros
 
+          // LEITURA SEM ECO: quando o feixe não volta (carro escuro, superfície inclinada, sol), o PTFH
+          // pode mandar um valor absurdo (ex.: ~6000 m). Isso NÃO é distância: vira "sem eco".
+          // Vale como feixe interrompido (igual a !isValid), nunca como feixe livre nem como fundo.
+          {
+            float bgSensor = (sensorName == 'A') ? bgDistA : bgDistB;
+            float limite = (bgSensor > 0.30f) ? bgSensor + DIST_ALEM_FUNDO_M : DIST_MAX_M;
+            if (rawDist == 0 || distM > limite || distM > DIST_MAX_M) { isValid = false; if (sensorName == 'A') semEcoA++; else semEcoB++; }
+          }
+          if (!isValid) distM = 0.0f;   // telemetria e gráfico mostram 0 (sem eco) em vez de 6000
+
           if (sensorName == 'A') { ultimoPacoteMsA = millis(); tentativasA = 0; }
           else { ultimoPacoteMsB = millis(); tentativasB = 0; }
           if (sensorName == 'A') {
@@ -593,22 +613,40 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           // 1. Objeto passou em frente da parede de fundo (distM < cutoff)
           // 2. OU feixe interrompido / perdeu eco da parede (!isValid ou <= 0.04m)
           bool hasBgCalibrated = (bg > 0.30f);
-          bool isDistanceTrigger = (isValid && distM < cutoff && distM > 0.04f);
-          bool isBeamInterrupted = (hasBgCalibrated && (!isValid || distM <= 0.04f));
-          bool blocked = isDistanceTrigger || isBeamInterrupted;
+          // SEM ECO (leitura inválida ou absurda): uma falha solta é IGNORADA (não corta nem libera).
+          // Só vale como corte quando dura SEM_ECO_CORTE leituras seguidas (carro escuro que não
+          // devolve o feixe); aí o corte conta desde a 1ª leitura sem eco.
+          bool semEco = (!isValid || distM <= 0.04f);
+          uint8_t &runSE = (sensorName == 'A') ? semEcoSeguidosA : semEcoSeguidosB;
+          unsigned long &runSEini = (sensorName == 'A') ? semEcoInicioA : semEcoInicioB;
+          uint8_t runAntes = runSE;
+          int8_t estado;   // 1 = cortado, 0 = livre, -1 = neutro (não muda nada)
+          if (semEco) {
+            if (runSE == 0) runSEini = pktMicros;
+            if (runSE < 255) runSE++;
+            estado = (hasBgCalibrated && runSE >= SEM_ECO_CORTE) ? 1 : -1;
+          } else {
+            runSE = 0;
+            estado = (distM < cutoff) ? 1 : 0;
+          }
 
           bool &isBlocked = (sensorName == 'A') ? isBlockedA : isBlockedB;
           uint8_t &countBlocked = (sensorName == 'A') ? countBlockedA : countBlockedB;
           unsigned long &pendingMicros = (sensorName == 'A') ? pendingMicrosA : pendingMicrosB;
+          uint8_t &countClear = (sensorName == 'A') ? countClearA : countClearB;
+          unsigned long &pendingClear = (sensorName == 'A') ? pendingClearA : pendingClearB;
 
-          if (blocked) {
-            // Guarda o timestamp exato do 1º pacote do corte
+          if (estado == 1) {
+            // Guarda o horário exato do 1º pacote do corte (se veio logo depois de leituras sem eco,
+            // o corte começou nelas)
             if (countBlocked == 0) {
-              pendingMicros = pktMicros;
-              if (sensorName == 'A') pendingDistA = isValid ? distM : 0.0f;
-              else pendingDistB = isValid ? distM : 0.0f;
+              pendingMicros = (semEco || runAntes > 0) ? runSEini : pktMicros;
+              if (sensorName == 'A') pendingDistA = semEco ? 0.0f : distM;
+              else pendingDistB = semEco ? 0.0f : distM;
             }
+            if (semEco && countBlocked + 1 < filterSamplesRequired) countBlocked = filterSamplesRequired - 1;  // a sequência sem eco já confirmou
             if (countBlocked < 255) countBlocked++;
+            countClear = 0;
 
             if (countBlocked >= filterSamplesRequired && !isBlocked) {
               isBlocked = true;
@@ -616,11 +654,9 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
               else trigDistB = pendingDistB;
               onSensorTriggered(sensorName, pendingMicros);
             }
-          } else {
+          } else if (estado == 0) {
             countBlocked = 0;
-            uint8_t &countClear = (sensorName == 'A') ? countClearA : countClearB;
-            unsigned long &pendingClear = (sensorName == 'A') ? pendingClearA : pendingClearB;
-            if (isBlocked && isValid && distM >= cutoff) {
+            if (isBlocked) {
               // Libera só depois de filterSamplesRequired pacotes livres seguidos (um reflexo do vidro
               // ou um vão curto na lataria não conta como fim do carro)
               if (countClear == 0) pendingClear = pktMicros;
@@ -632,7 +668,6 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
               }
             }
           }
-          if (blocked) { if (sensorName == 'A') countClearA = 0; else countClearB = 0; }
         }
         uint8_t rem = idx - totalLen;
         memmove(buf, buf + totalLen, rem);
@@ -675,8 +710,9 @@ void processSerialCommands() {
     }
     // Captura dos Fundos Atuais (Comando 'b')
     else if (cmd.equalsIgnoreCase("b")) {
-      if (currentDistA > 0.1f) bgDistA = currentDistA;
-      if (currentDistB > 0.1f) bgDistB = currentDistB;
+      // só aceita leitura válida e dentro do alcance (nunca o ~6000 m de "sem eco")
+      if (currentValidA && currentDistA > 0.1f && currentDistA < DIST_MAX_M) bgDistA = currentDistA;
+      if (currentValidB && currentDistB > 0.1f && currentDistB < DIST_MAX_M) bgDistB = currentDistB;
       OUT.print(F("[DUE] 🎯 Novos Fundos Capturados: Sensor 1 = "));
       OUT.print(bgDistA, 2);
       OUT.print(F("m (Corte: < "));
@@ -981,6 +1017,8 @@ void loop() {
     OUT.print((int)rateA_Hz);
     OUT.print(F(",\"rateB\":"));
     OUT.print((int)rateB_Hz);
+    OUT.print(F(",\"semEcoA\":")); OUT.print(semEcoA);
+    OUT.print(F(",\"semEcoB\":")); OUT.print(semEcoB);
     OUT.print(F(",\"trapState\":\""));
     OUT.print((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
     OUT.println(F("\"}"));
