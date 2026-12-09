@@ -41,7 +41,6 @@ DueFlashStorage flashStore;
 
 // Tipos usados como parâmetro de função ficam aqui no topo: a Arduino IDE declara as funções logo
 // no começo do arquivo, e o tipo precisa já existir nesse ponto.
-struct Amostra { uint32_t t; uint16_t dm; uint8_t ok; };
 struct Passagem {
   bool usado; char entrada; uint32_t tE0; uint32_t dtBruto; unsigned long enviarMs;
   float kmhFrente; uint32_t dtFrente; bool overspeed;
@@ -422,159 +421,21 @@ void rejeita(const __FlashStringHelper *motivo, float kmh) {
   OUT.print(F("\",\"kmh\":")); OUT.print(kmh, 1); OUT.println(F("}"));
 }
 
-// ===================== REFINO PELO PERFIL DO CARRO =====================
-// O laser lê a cada ~2 ms (490 Hz, perto do máximo do PTFH), então o 1º corte pode ser visto até 2 ms
-// depois de acontecer; com Δs = 50 cm isso dá vários % de erro. Para pegar SEMPRE o mesmo ponto do
-// carro, o Arduino guarda as últimas leituras dos dois lasers e, antes de mandar a velocidade, procura
-// o deslocamento de tempo em que o "desenho" do carro no laser de entrada (para-choque, capô,
-// para-brisa, teto, traseira) bate com o do laser de saída. Cada degrau do carro cai numa fase
-// diferente da leitura, então juntando todos o tempo sai bem mais exato que só o 1º corte.
-// Tudo em inteiros (o Due não tem unidade de ponto flutuante), ~5 ms de conta por passagem.
-#define RING_N 1024                       // ~2 s de leituras por laser
-Amostra ringA[RING_N], ringB[RING_N];
-uint16_t headA = 0, headB = 0;
-
-void guardaAmostra(char sensor, uint32_t t, uint16_t dm, bool ok) {
-  Amostra *r = (sensor == 'A') ? ringA : ringB;
-  uint16_t &h = (sensor == 'A') ? headA : headB;
-  r[h].t = t; r[h].dm = dm; r[h].ok = ok ? 1 : 0;
-  h = (uint16_t)((h + 1) % RING_N);
-}
-
-#define JAN_MAX 320
-static uint32_t eT[JAN_MAX]; static int16_t eH[JAN_MAX];
-static uint32_t xT[JAN_MAX + 400]; static int16_t xH[JAN_MAX + 400];
-
-// Copia do anel as leituras válidas entre t0 e t1 (altura em cm acima do fundo)
-int copiaJanela(char sensor, uint32_t t0, uint32_t t1, uint16_t bgCm, uint32_t *T, int16_t *H, int maxN, bool paraNoFim) {
-  Amostra *r = (sensor == 'A') ? ringA : ringB;
-  uint16_t h = (sensor == 'A') ? headA : headB;
-  // acha a amostra mais antiga ainda dentro da janela (anda para trás a partir da mais nova)
-  uint16_t k = (uint16_t)((h + RING_N - 1) % RING_N);
-  int volta = 0;
-  while (volta < RING_N - 1) {
-    uint16_t ant = (uint16_t)((k + RING_N - 1) % RING_N);
-    if ((int32_t)(r[ant].t - t0) < 0 || r[ant].t == 0) break;
-    k = ant; volta++;
-  }
-  int n = 0, livres = 0; bool viuCarro = false;
-  for (int c = 0; c <= volta && n < maxN; c++) {
-    const Amostra &a = r[(k + c) % RING_N];
-    if ((int32_t)(a.t - t0) < 0) continue;
-    if ((int32_t)(a.t - t1) > 0) break;
-    if (!a.ok) continue;
-    int16_t alt = (int16_t)((int32_t)bgCm - (int32_t)a.dm * 10);
-    if (alt < 0) alt = 0;
-    T[n] = a.t; H[n] = alt; n++;
-    if (paraNoFim) {  // para alguns pacotes depois que o carro saiu (inclui a traseira)
-      bool carro = alt > (int16_t)(tolA * 100.0f);
-      if (carro) { viuCarro = true; livres = 0; } else if (viuCarro && ++livres >= 6) break;
-    }
-  }
-  // Mediana de 3: tira picos isolados (reflexo, falha de eco) sem atrasar os degraus do carro
-  if (n >= 3) {
-    int16_t a = H[0], b = H[1];
-    for (int i = 1; i < n - 1; i++) {
-      int16_t c = H[i + 1];
-      int16_t m = (a > b) ? ((b > c) ? b : ((a > c) ? c : a)) : ((a > c) ? a : ((b > c) ? c : b));
-      a = b; b = c; H[i] = m;
-    }
-  }
-  return n;
-}
-
-// Erro médio (cm²) entre entrada e saída deslocada de tau µs; -1 se pouca sobreposição
-int64_t custo(int nE, int nX, int32_t tau, int &usadas) {
-  int64_t soma = 0; usadas = 0; int j = 0;
-  for (int i = 0; i < nE; i++) {
-    uint32_t T = eT[i] + (uint32_t)tau;
-    while (j + 1 < nX && (int32_t)(xT[j + 1] - T) <= 0) j++;
-    if (j + 1 >= nX || (int32_t)(xT[j] - T) > 0) continue;
-    uint32_t dt = xT[j + 1] - xT[j];
-    if (dt == 0 || dt > 8000) continue;                 // buraco (sem eco): não interpola
-    int32_t v = xH[j] + ((int32_t)(xH[j + 1] - xH[j]) * (int32_t)(T - xT[j])) / (int32_t)dt;   // 32 bits: rápido no Due
-    int32_t d = (int32_t)eH[i] - v;
-    if (d > 40) d = 40; else if (d < -40) d = -40;     // leitura doida não domina a conta
-    soma += (int64_t)d * d; usadas++;
-  }
-  return usadas >= 12 ? (soma * 16) / usadas : -1;
-}
-
-// Devolve o Δt bruto refinado (µs) ou 0 se não der para refinar (usa o do 1º corte)
-uint32_t refinaDelta(char entrada, uint32_t tE0, uint32_t dtBruto, uint32_t agoraUs) {
-  char saida = (entrada == 'A') ? 'B' : 'A';
-  uint16_t bgE = (uint16_t)(((entrada == 'A') ? bgDistA : bgDistB) * 100.0f + 0.5f);
-  uint16_t bgX = (uint16_t)(((saida == 'A') ? bgDistA : bgDistB) * 100.0f + 0.5f);
-  // Procura em volta do 1º corte: ±40 % (cobre o caso em que um feixe pegou o para-choque e o outro
-  // só o capô, porque o para-choque ficou perto do limite de corte), no mínimo ±3 ms.
-  int32_t BUSCA = (int32_t)(dtBruto * 2 / 5);
-  if (BUSCA < 3000) BUSCA = 3000;
-  int32_t tauMin = (int32_t)dtBruto - BUSCA, tauMax = (int32_t)dtBruto * 5 / 2;   // até 2,5x (frente perdida no 1º feixe)
-  if (tauMin < 500) tauMin = 500;
-  if (tauMax < (int32_t)dtBruto + BUSCA) tauMax = (int32_t)dtBruto + BUSCA;
-  uint32_t ini = tE0 - 10000;                           // 10 ms antes da frente
-  uint32_t fimMax = agoraUs - (uint32_t)tauMax - 3000;   // só até onde a saída já tem leitura
-  uint32_t fim = tE0 + 700000;
-  if ((int32_t)(fim - fimMax) > 0) fim = fimMax;
-  if ((int32_t)(fim - tE0) < 20000) return 0;
-  int nE = copiaJanela(entrada, ini, fim, bgE, eT, eH, JAN_MAX, true);
-  if (nE < 12) return 0;
-  int nX = copiaJanela(saida, ini + (uint32_t)tauMin - 6000, eT[nE - 1] + (uint32_t)tauMax + 6000, bgX, xT, xH, JAN_MAX + 400, false);
-  if (nX < 12) return 0;
-  int32_t melhor = (int32_t)dtBruto; int64_t cMelhor = -1; int u;
-  // grosso -> médio -> fino (cada nível olha em volta do melhor do anterior)
-  int32_t passo = (tauMax - tauMin) / 40; if (passo < 200) passo = 200;
-  for (int32_t tau = tauMin; tau <= tauMax; tau += passo) {
-    int64_t c = custo(nE, nX, tau, u);
-    if (c >= 0 && (cMelhor < 0 || c < cMelhor)) { cMelhor = c; melhor = tau; }
-  }
-  if (cMelhor < 0) return 0;
-  if (passo > 200) {
-    int32_t centro = melhor, p2 = passo / 10; if (p2 < 20) p2 = 20;
-    for (int32_t tau = centro - passo; tau <= centro + passo; tau += p2) {
-      int64_t c = custo(nE, nX, tau, u);
-      if (c >= 0 && c < cMelhor) { cMelhor = c; melhor = tau; }
-    }
-  }
-  // Busca fina: o mínimo costuma ser um "platô" (vários deslocamentos explicam as leituras igualmente
-  // bem); usa o MEIO do platô, e não a ponta, para não puxar o tempo para um lado.
-  int32_t base = melhor;
-  static int64_t cf[41];
-  for (int k = 0; k <= 40; k++) {
-    cf[k] = custo(nE, nX, base - 400 + k * 20, u);
-    if (cf[k] >= 0 && cf[k] < cMelhor) cMelhor = cf[k];
-  }
-  int64_t lim = cMelhor + cMelhor / 20 + 2;
-  int64_t somaTau = 0; int nTau = 0;
-  for (int k = 0; k <= 40; k++) if (cf[k] >= 0 && cf[k] <= lim) { somaTau += base - 400 + k * 20; nTau++; }
-  if (nTau) melhor = (int32_t)(somaTau / nTau);
-  // Na borda da busca = o desenho não bateu (carros diferentes, feixe sujo): fica com o 1º corte
-  if (melhor <= tauMin + passo || melhor >= tauMax - passo) return 0;
-  return melhor > 400 ? (uint32_t)melhor : 0;
-}
-
-// Passagens aguardando o envio (a conta do perfil é feita na hora do envio, com o carro já passado)
+// Passagens aguardando o envio para a câmera (ATRASO_CAMERA_MS depois da passagem)
 Passagem passagens[4];
 
 float kmhDe(uint32_t dtCorrigidoUs) { return trapDistanceMeters / ((float)dtCorrigidoUs / 1000000.0f) * 3.6f; }
-uint32_t corrigeAtraso(char entrada, uint32_t dtBruto) {
-  long c = (long)dtBruto + ((entrada == 'A') ? -1L : 1L) * (long)(sensorLagMs * 1000.0f);
-  return c > 0 ? (uint32_t)c : 0;
-}
 
 void emitePassagem(Passagem &p) {
-  uint32_t dtRef = refinaDelta(p.entrada, p.tE0, p.dtBruto, micros());
-  uint32_t dt = dtRef ? corrigeAtraso(p.entrada, dtRef) : p.dtFrente;
-  float kmh = dt ? kmhDe(dt) : p.kmhFrente;
-  if (!(kmh >= VEL_MIN_KMH && kmh <= VEL_MAX_KMH)) { kmh = p.kmhFrente; dt = p.dtFrente; dtRef = 0; }
+  // Velocidade = Δs / (entrada no feixe de saída − entrada no feixe de entrada), já com a correção de tempo
+  float kmh = p.kmhFrente;
+  uint32_t dt = p.dtFrente;
   if (!cameraOnly) {
     OUT.print(F("{\"type\":\"PASS\",\"id\":")); OUT.print(passCounter);
     OUT.print(F(",\"kmh\":")); OUT.print(kmh, 2);
     OUT.print(F(",\"ms\":")); OUT.print(kmh / 3.6f, 2);
     OUT.print(F(",\"deltaMs\":")); OUT.print((float)dt / 1000.0f, 3);
     OUT.print(F(",\"deltaUs\":")); OUT.print((unsigned long)dt);
-    OUT.print(F(",\"kmhFrente\":")); OUT.print(p.kmhFrente, 2);
-    OUT.print(F(",\"perfil\":")); OUT.print(dtRef ? F("true") : F("false"));
     OUT.print(F(",\"trapDist\":")); OUT.print(trapDistanceMeters, 3);
     OUT.print(F(",\"dir\":\"")); OUT.print(p.entrada == 'A' ? F("A->B") : F("B->A"));
     OUT.print(F("\",\"overspeed\":")); OUT.print(p.overspeed ? F("true") : F("false"));
@@ -712,7 +573,6 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           uint16_t rawDist = buf[6] | (buf[7] << 8);
           float distM = (float)rawDist / 10.0f; // decímetros para metros
 
-          guardaAmostra(sensorName, pktMicros, rawDist, isValid);
           if (sensorName == 'A') { ultimoPacoteMsA = millis(); tentativasA = 0; }
           else { ultimoPacoteMsB = millis(); tentativasB = 0; }
           if (sensorName == 'A') {
