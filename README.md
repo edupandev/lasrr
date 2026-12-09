@@ -155,12 +155,18 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 | `x` | Apaga a configuração salva (volta ao padrão ao religar) | `x` |
 | `?` | Exibe o menu de ajuda com todos os comandos | `?` |
 
-## Precisão: distância entre os sensores
+## Precisão: mesmo ponto do carro com Δs = 50 cm
 
-Os lasers mandam uma leitura a cada ~2 ms (490 Hz), então a frente do carro pode ser vista até 2 ms depois de cortar o feixe. Esse erro de tempo pesa menos quanto maior for Δs. Simulação do `laser/laser.ino` com 34 carros de 20 a 120 km/h:
+Os lasers leem a cada ~2 ms (490 Hz; o PTFH vai até ~500 Hz), então só o 1º corte pode chegar até 2 ms atrasado, o que com Δs = 50 cm dá vários % de erro. E se o para-choque ficar perto do limite de corte, um feixe pega o para-choque e o outro só o capô.
 
-| Δs | Maior erro |
-|---|---|
-| 0,5 m | ~7 % |
-| 1,0 m | ~5 % |
-| 2,0 m | ~2 % |
+Por isso o `laser/laser.ino` guarda as últimas leituras dos dois lasers e, antes de mandar a velocidade (no atraso da foto), procura o deslocamento de tempo em que o **desenho do carro inteiro** (para-choque, capô, para-brisa, teto, traseira) no laser de entrada bate com o do laser de saída. Se o desenho não bater, fica com o tempo do 1º corte. O JSON `PASS` traz `kmh` (final), `kmhFrente` (só o 1º corte) e `perfil` (true quando o refino foi usado).
+
+Simulação do sketch com 34 carros de 20 a 120 km/h, Δs = 50 cm, tolerância 0,5 m:
+
+| Ruído da leitura | Só 1º corte: maior erro / típico | Com perfil: maior erro / típico |
+|---|---|---|
+| 1 cm | 11 % / 3,3 % | 6 % / 2,1 % |
+| 3 cm | 29 % / 8,1 % | 6 % / 2,1 % |
+| 5 cm | 145 % / 27 % | 6 % / 2,1 % |
+
+**Dica:** use uma tolerância bem abaixo da altura do para-choque (ex.: 0,3 m), desde que a leitura do asfalto não oscile tanto; o atraso da foto precisa ser de pelo menos ~300 ms para dar tempo do carro passar pelos dois feixes (900 ms é o padrão).
