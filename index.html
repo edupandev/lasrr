@@ -430,87 +430,111 @@
     input, select { background: #ffffff; color: #1f2328; border: 1px solid #d0d7de; }
     button { background: #f6f8fa; color: #1f2328; }
     #termBox { background: #f6f8fa !important; color: #1f2328 !important; }
+    /* ===== Tela limpa ===== */
+    body { max-width: 1180px; margin: 0 auto; padding: 18px 20px 40px; }
+    .topbar { border-bottom: none; padding-bottom: 0; margin-bottom: 14px; }
+    .topbar h1 { font-size: 1.2rem; font-weight: 700; }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
+    .btn-connect { background: #1f883d !important; border-color: #1a7f37 !important; color: #fff !important; font-weight: 700; padding: 8px 16px; }
+    .btn-connect:hover:not(:disabled) { background: #1a7f37 !important; }
+    .speed-radar-card { grid-template-columns: 1.4fr 1fr; padding: 22px 26px; border: 1px solid var(--border-color); border-radius: 12px; }
+    .speed-radar-card .speed-num { font-size: 5.2rem; text-shadow: none; }
+    .speed-stats-box { background: transparent; border: none; padding: 0; }
+    .card { border-radius: 12px; margin-bottom: 14px; }
+    .sec-title { font-size: 0.95rem; font-weight: 700; color: var(--text-main); }
+    #cfgPanel button { font-size: 0.85rem; }
+    details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
+    details.fold > summary::-webkit-details-marker { display: none; }
+    details.fold > summary::before { content: "▸"; transition: transform .15s; }
+    details.fold[open] > summary::before { transform: rotate(90deg); }
+    details.fold[open] > summary { margin-bottom: 12px; }
+    details.fold > *:not(summary) { margin-bottom: 12px; }
+    .chart-wrapper { height: 320px; margin-bottom: 0; }
+    .adv-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    #legacyToolbar[style*="display: flex"], #legacyToolbar[style*="display:flex"] { display: flex; }
+    @media (max-width: 760px) {
+      .speed-radar-card { grid-template-columns: 1fr; }
+      .speed-radar-card .speed-num { font-size: 4rem; }
+      .chart-wrapper { height: 300px; }
+    }
   </style>
 </head>
 <body>
 
-  <header>
+  <header class="topbar">
     <div class="brand">
-      <div class="dual-dot">
-        <div class="dot dot-a"></div>
-        <div class="dot dot-b"></div>
-      </div>
-      <div>
-        <h1>Velocímetro Laser de Barreira Dupla</h1>
-        <div style="font-size: 0.72rem; color: var(--text-muted);">
-          2x Sensores Laser Meskernel PTFH &bull; v = Δs / Δt &bull; Sem Distância Mínima &bull; Despertar Automático
-        </div>
-      </div>
+      <div class="dual-dot"><div class="dot dot-a"></div><div class="dot dot-b"></div></div>
+      <h1>Velocímetro Laser</h1>
     </div>
-
-    <div class="toolbar">
-      <!-- Modo Simulação -->
-      <button id="btnSimulate" style="background: #eaeef2;">
-        Modo Simulação
-      </button>
-
-      <div id="simPassButtons" style="display: none; gap: 6px;">
-        <button id="btnSimPassSlow" style="border-color: var(--sensor-a-color);">⚡ 20 km/h</button>
-        <button id="btnSimPassMed" style="border-color: var(--accent-green);">⚡ 50 km/h</button>
-        <button id="btnSimPassFast" style="border-color: var(--accent-laser);">⚡ 90 km/h</button>
-      </div>
+    <div class="topbar-actions">
+      <span id="badgeDue" class="status-badge status-disconnected">Due: Desconectado</span>
+      <button id="btnConnectDue" class="btn-connect">🔌 Conectar Arduino</button>
     </div>
   </header>
 
-  <!-- PAINEL PRINCIPAL DE CONEXÃO: ARDUINO DUE (HARDWARE TIMING 84 MHz) -->
-  <div style="background: linear-gradient(135deg, #ffffff, #ddf4ff); border: 2px solid #388bfd; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(56, 139, 253, 0.15);">
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;">
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <span style="font-size: 1.6rem;">⚡</span>
-        <div>
-          <div style="font-weight: 800; font-size: 1.05rem; color: #0969da; display: flex; align-items: center; gap: 8px;">
-            Arduino Due &bull; Alta Precisão Hardware (84 MHz / Microssegundos)
-            <span style="background: rgba(56, 139, 253, 0.2); border: 1px solid #388bfd; color: #0969da; font-size: 0.68rem; padding: 2px 7px; border-radius: 10px; font-weight: 700;">RECOMENDADO</span>
-          </div>
-          <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
-            Conecte o cabo USB na <strong>Porta de Programação</strong> do Arduino Due. O microcontrolador lê os 2 sensores no mesmo chip com precisão de microssegundos (µs) e simetria perfeita!
-          </div>
-        </div>
+  <!-- VELOCIDADE -->
+  <div class="speed-radar-card">
+    <div class="speed-main-display">
+      <span class="speed-label">Velocidade Medida</span>
+      <div class="speed-val-row">
+        <span id="speedNum" class="speed-num">---</span>
+        <span class="speed-unit">km/h</span>
       </div>
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <button id="btnConnectDue" style="background: #238636; border-color: #2ea043; color: #fff; font-weight: 700; padding: 8px 18px; font-size: 0.9rem; box-shadow: 0 0 12px rgba(35, 134, 54, 0.4);">
-          🔌 Conectar Arduino Due
-        </button>
-        <span id="badgeDue" class="status-badge status-disconnected">Due: Desconectado</span>
+      <div class="speed-secondary">
+        <span id="speedMs">---</span> m/s
       </div>
     </div>
 
-    <!-- Comandos rápidos para o Arduino Due -->
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-top: 1px solid rgba(208, 215, 222, 0.9); padding-top: 10px; font-size: 0.78rem;">
-      <span style="color: var(--text-muted); font-weight: 600;">Comandos Rápidos no Due:</span>
-      <button id="btnDueCaptureBg" style="padding: 4px 10px; font-size: 0.76rem; border-color: #388bfd;" title="Envia comando 'b' para o Due calibrar as paredes de fundo A e B">
-        🎯 Capturar Fundos no Due ('b')
-      </button>
-      <button id="btnDueWake" style="padding: 4px 10px; font-size: 0.76rem; border-color: #9a6700;" title="Envia comando 'w' para o Due acordar os dois sensores laser">
-        🚀 Acordar Sensores ('w')
-      </button>
-      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #1a7f37;" title="Envia comando 'd' com a distância Δs atual para a memória do Due">
-        📏 Enviar Δs para o Due ('d')
-      </button>
-      <button id="btnDueZero" style="padding: 4px 10px; font-size: 0.76rem; border-color: #cf222e;" title="Envia comando 'z' para zerar o contador interno do Due">
-        🔄 Zerar Contador ('z')
-      </button>
-      <button id="btnToggleLegacy" style="margin-left: auto; padding: 4px 10px; font-size: 0.72rem; background: transparent; border-color: #d0d7de; color: var(--text-muted);">
-        ⚙️ Modo Direto PC (2 Portas USB CH340)
-      </button>
+    <div class="speed-stats-box">
+      <div class="stat-line">
+        <span style="color: var(--text-muted);">Tempo de Trânsito (Δt):</span>
+        <span id="deltaTDisplay" class="stat-bold">--- ms</span>
+      </div>
+      <div class="stat-line">
+        <span style="color: var(--text-muted);">Sentido:</span>
+        <span id="directionBadge" class="direction-badge">Aguardando passagem</span>
+      </div>
+      <div class="stat-line">
+        <span style="color: var(--text-muted);">Total de Passagens:</span>
+        <span id="totalPassCount" class="stat-bold" style="color: var(--accent-green);">0</span>
+      </div>
+      <div class="stat-line">
+        <span style="color: var(--text-muted);">Som de Alarme:</span>
+        <label style="cursor: pointer;"><input type="checkbox" id="chkAudio" checked> Ativar Bip</label>
+      </div>
+    </div>
+  </div>
+
+  <!-- OSCILOSCÓPIO -->
+  <!-- GRÁFICO DUPLO SIMULTÂNEO -->
+  <div class="card">
+    <div class="card-title">
+      <span class="sec-title">Sinal dos sensores</span>
+      <div style="display: flex; gap: 14px; font-size: 0.75rem;">
+        <span style="color: var(--sensor-a-color); font-weight: 700;">● Sensor A</span>
+        <span style="color: var(--sensor-b-color); font-weight: 700;">● Sensor B</span>
+      </div>
+    </div>
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.8rem;">
+      <button id="btnChartPause" style="font-weight: 700; min-width: 110px;">⏸ Pausar</button>
+      <span style="color: var(--text-muted);">Janela:</span>
+      <button class="chart-zoom" data-s="5">5 s</button>
+      <button class="chart-zoom" data-s="10">10 s</button>
+      <button class="chart-zoom" data-s="30">30 s</button>
+      <button class="chart-zoom" data-s="60">60 s</button>
+      <input type="range" id="chartScroll" min="0" max="0" value="0" style="flex: 1; min-width: 160px;" title="Arraste para voltar no tempo (pausa o gráfico)">
+      <span id="chartInfo" style="color: var(--text-muted); font-family: var(--font-mono); min-width: 150px; text-align: right;">ao vivo</span>
+    </div>
+    <div class="chart-wrapper">
+      <canvas id="dualChart" title="Roda do mouse ou arrastar: volta no tempo · Duplo clique: ao vivo"></canvas>
     </div>
   </div>
 
   <!-- CONFIGURAÇÃO DO ARDUINO (SALVA NA MEMÓRIA DO DUE) -->
-  <div id="cfgPanel" style="background: #f6f8fa; border: 2px solid #388bfd; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;">
+  <div id="cfgPanel" class="card">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
       <div>
-        <div style="font-size: 1.05rem; font-weight: 800; color: #0969da;">⚙️ Configuração do Arduino</div>
+        <div class="sec-title">Configuração</div>
         <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
           1) Conecte o Due &nbsp;2) Ajuste o fundo e a distância &nbsp;3) Salve. Tudo fica gravado no Arduino e vale mesmo depois de desligar.
         </div>
@@ -518,7 +542,7 @@
       <span id="cfgStatus" style="font-size: 0.8rem; font-weight: 700; color: #57606a;">Arduino não conectado</span>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; font-size: 0.84rem;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; font-size: 0.84rem;">
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span style="color: var(--sensor-a-color); font-weight: 700;">Fundo Sensor 1</span>
         <span><input type="number" id="cfgBgA" step="0.01" min="0.1" value="4.00" style="width: 90px;"> m</span>
@@ -577,6 +601,90 @@
     </div>
   </div>
 
+  <!-- CALIBRAÇÃO COM A VELOCIDADE REAL -->
+  <details class="card fold">
+    <summary class="sec-title">Passagens e calibração com a velocidade real</summary>
+  <!-- TABELA DE HISTÓRICO DE VELOCIDADES & CALIBRAÇÃO REAL -->
+  <div>
+    <div class="card-title">
+      <span>Passagens</span>
+      <div style="display: flex; gap: 8px;">
+        <button id="btnClearHistory" style="padding: 2px 8px; font-size: 0.75rem;">Limpar</button>
+        <button id="btnExportCsv" class="btn-primary" style="padding: 2px 8px; font-size: 0.75rem;">Exportar CSV</button>
+      </div>
+    </div>
+
+    <!-- BANNER DO ASSISTENTE DE CALIBRAÇÃO INTELIGENTE -->
+    <div id="calibrationBanner" style="display: none; background: #f6f8fa; border: 1px solid #388bfd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.8rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <div style="flex: 1; min-width: 250px;">
+        <span style="color: #0969da; font-weight: 700;">🎯 Assistente de Calibração:</span>
+        <span id="calibStatsText" style="color: #1f2328; margin-left: 6px;">Digite a velocidade real do carro na tabela para ver a sugestão de ajuste...</span>
+      </div>
+      <button id="btnApplyCalib" style="background: #238636; border-color: #2ea043; color: #fff; font-size: 0.75rem; padding: 5px 12px; font-weight: 700; border-radius: 6px;">
+        🎯 Aplicar Ajuste Calibrado em Δs
+      </button>
+    </div>
+
+    <div class="history-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width: 40px;">#</th>
+            <th style="width: 105px;">Horário</th>
+            <th style="width: 110px;">Vel. Medida</th>
+            <th style="width: 145px; background: rgba(56, 139, 253, 0.15); color: #0969da;">🚗 Vel. Real (Carro)</th>
+            <th style="width: 145px; background: rgba(56, 139, 253, 0.08);">Diferença / Ajuste</th>
+            <th style="width: 75px;">m/s</th>
+            <th style="width: 95px;">Tempo (Δt)</th>
+            <th style="width: 85px;">Δs</th>
+            <th style="width: 110px;">Sentido</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr>
+            <td colspan="10" style="text-align: center; color: var(--text-muted); padding: 18px;">
+              Nenhuma passagem registrada ainda. Conecte os dois sensores e passe o carro pelos feixes.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  </details>
+
+  <!-- AVANÇADO: diagnóstico, sensores, terminal, simulação e modo antigo (2 cabos USB) -->
+  <details class="card fold">
+    <summary class="sec-title">Avançado</summary>
+    <div class="adv-row">
+      <button id="btnSimulate" style="background: #eaeef2;">
+        Modo Simulação
+      </button>
+
+      <div id="simPassButtons" style="display: none; gap: 6px;">
+        <button id="btnSimPassSlow" style="border-color: var(--sensor-a-color);">⚡ 20 km/h</button>
+        <button id="btnSimPassMed" style="border-color: var(--accent-green);">⚡ 50 km/h</button>
+        <button id="btnSimPassFast" style="border-color: var(--accent-laser);">⚡ 90 km/h</button>
+      </div>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-top: 1px solid rgba(208, 215, 222, 0.9); padding-top: 10px; font-size: 0.78rem;">
+      <span style="color: var(--text-muted); font-weight: 600;">Comandos Rápidos no Due:</span>
+      <button id="btnDueCaptureBg" style="padding: 4px 10px; font-size: 0.76rem; border-color: #388bfd;" title="Envia comando 'b' para o Due calibrar as paredes de fundo A e B">
+        🎯 Capturar Fundos no Due ('b')
+      </button>
+      <button id="btnDueWake" style="padding: 4px 10px; font-size: 0.76rem; border-color: #9a6700;" title="Envia comando 'w' para o Due acordar os dois sensores laser">
+        🚀 Acordar Sensores ('w')
+      </button>
+      <button id="btnDueSyncDist" style="padding: 4px 10px; font-size: 0.76rem; border-color: #1a7f37;" title="Envia comando 'd' com a distância Δs atual para a memória do Due">
+        📏 Enviar Δs para o Due ('d')
+      </button>
+      <button id="btnDueZero" style="padding: 4px 10px; font-size: 0.76rem; border-color: #cf222e;" title="Envia comando 'z' para zerar o contador interno do Due">
+        🔄 Zerar Contador ('z')
+      </button>
+      <button id="btnToggleLegacy" style="margin-left: auto; padding: 4px 10px; font-size: 0.72rem; background: transparent; border-color: #d0d7de; color: var(--text-muted);">
+        ⚙️ Modo Direto PC (2 Portas USB CH340)
+      </button>
+    </div>
   <!-- TOOLBAR LEGADA: SENSORES DIRETOS NO PC (2 PORTAS USB) -->
   <div id="legacyToolbar" style="display: none; background: #ffffff; border: 1px dashed #d0d7de; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; align-items: center;">
     <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); width: 100%; margin-bottom: 4px;">
@@ -620,7 +728,6 @@
       ⚡ TURBINAR TAXA (100Hz/200Hz)
     </button>
   </div>
-
   <!-- BARRA DE DIAGNÓSTICO E TELEMETRIA EM TEMPO REAL -->
   <div style="background: #ffffff; border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.82rem;">
     <div style="display: flex; align-items: center; gap: 8px;">
@@ -636,40 +743,6 @@
       <span id="sampleLatencyEst" style="font-family: var(--font-mono); font-weight: 700; color: #1f2328;">-- ms</span>
     </div>
   </div>
-
-  <!-- RADAR / BANNER PRINCIPAL DE VELOCIDADE -->
-  <div class="speed-radar-card">
-    <div class="speed-main-display">
-      <span class="speed-label">Velocidade Medida</span>
-      <div class="speed-val-row">
-        <span id="speedNum" class="speed-num">---</span>
-        <span class="speed-unit">km/h</span>
-      </div>
-      <div class="speed-secondary">
-        <span id="speedMs">---</span> m/s
-      </div>
-    </div>
-
-    <div class="speed-stats-box">
-      <div class="stat-line">
-        <span style="color: var(--text-muted);">Tempo de Trânsito (Δt):</span>
-        <span id="deltaTDisplay" class="stat-bold">--- ms</span>
-      </div>
-      <div class="stat-line">
-        <span style="color: var(--text-muted);">Sentido:</span>
-        <span id="directionBadge" class="direction-badge">Aguardando passagem</span>
-      </div>
-      <div class="stat-line">
-        <span style="color: var(--text-muted);">Total de Passagens:</span>
-        <span id="totalPassCount" class="stat-bold" style="color: var(--accent-green);">0</span>
-      </div>
-      <div class="stat-line">
-        <span style="color: var(--text-muted);">Som de Alarme:</span>
-        <label style="cursor: pointer;"><input type="checkbox" id="chkAudio" checked> Ativar Bip</label>
-      </div>
-    </div>
-
-    <!-- CONFIGURAÇÃO DA DISTÂNCIA SEM LIMITE MÍNIMO -->
     <div class="trap-config-box">
       <div class="trap-config-title">Configuração da Armadilha Óptica</div>
 
@@ -710,8 +783,6 @@
         </div>
       </div>
     </div>
-  </div>
-
   <!-- CARDS INDIVIDUAIS DOS DOIS SENSORES -->
   <div class="dual-sensor-grid">
     <!-- SENSOR A (Feixe 1) -->
@@ -816,79 +887,6 @@
       </button>
     </div>
   </div>
-
-  <!-- GRÁFICO DUPLO SIMULTÂNEO -->
-  <div class="card" style="margin-bottom: 16px;">
-    <div class="card-title">
-      <span>Gráfico Simultâneo em Tempo Real</span>
-      <div style="display: flex; gap: 14px; font-size: 0.75rem;">
-        <span style="color: var(--sensor-a-color); font-weight: 700;">● Sensor A</span>
-        <span style="color: var(--sensor-b-color); font-weight: 700;">● Sensor B</span>
-      </div>
-    </div>
-    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.8rem;">
-      <button id="btnChartPause" style="font-weight: 700; min-width: 110px;">⏸ Pausar</button>
-      <span style="color: var(--text-muted);">Janela:</span>
-      <button class="chart-zoom" data-s="5">5 s</button>
-      <button class="chart-zoom" data-s="10">10 s</button>
-      <button class="chart-zoom" data-s="30">30 s</button>
-      <button class="chart-zoom" data-s="60">60 s</button>
-      <input type="range" id="chartScroll" min="0" max="0" value="0" style="flex: 1; min-width: 160px;" title="Arraste para voltar no tempo (pausa o gráfico)">
-      <span id="chartInfo" style="color: var(--text-muted); font-family: var(--font-mono); min-width: 150px; text-align: right;">ao vivo</span>
-    </div>
-    <div class="chart-wrapper">
-      <canvas id="dualChart" title="Roda do mouse ou arrastar: volta no tempo · Duplo clique: ao vivo"></canvas>
-    </div>
-  </div>
-
-  <!-- TABELA DE HISTÓRICO DE VELOCIDADES & CALIBRAÇÃO REAL -->
-  <div class="card" style="margin-bottom: 16px;">
-    <div class="card-title">
-      <span>Histórico de Passagens e Calibração Real do Carro</span>
-      <div style="display: flex; gap: 8px;">
-        <button id="btnClearHistory" style="padding: 2px 8px; font-size: 0.75rem;">Limpar</button>
-        <button id="btnExportCsv" class="btn-primary" style="padding: 2px 8px; font-size: 0.75rem;">Exportar CSV</button>
-      </div>
-    </div>
-
-    <!-- BANNER DO ASSISTENTE DE CALIBRAÇÃO INTELIGENTE -->
-    <div id="calibrationBanner" style="display: none; background: #f6f8fa; border: 1px solid #388bfd; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.8rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-      <div style="flex: 1; min-width: 250px;">
-        <span style="color: #0969da; font-weight: 700;">🎯 Assistente de Calibração:</span>
-        <span id="calibStatsText" style="color: #1f2328; margin-left: 6px;">Digite a velocidade real do carro na tabela para ver a sugestão de ajuste...</span>
-      </div>
-      <button id="btnApplyCalib" style="background: #238636; border-color: #2ea043; color: #fff; font-size: 0.75rem; padding: 5px 12px; font-weight: 700; border-radius: 6px;">
-        🎯 Aplicar Ajuste Calibrado em Δs
-      </button>
-    </div>
-
-    <div class="history-wrapper">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th style="width: 40px;">#</th>
-            <th style="width: 105px;">Horário</th>
-            <th style="width: 110px;">Vel. Medida</th>
-            <th style="width: 145px; background: rgba(56, 139, 253, 0.15); color: #0969da;">🚗 Vel. Real (Carro)</th>
-            <th style="width: 145px; background: rgba(56, 139, 253, 0.08);">Diferença / Ajuste</th>
-            <th style="width: 75px;">m/s</th>
-            <th style="width: 95px;">Tempo (Δt)</th>
-            <th style="width: 85px;">Δs</th>
-            <th style="width: 110px;">Sentido</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody id="historyBody">
-          <tr>
-            <td colspan="10" style="text-align: center; color: var(--text-muted); padding: 18px;">
-              Nenhuma passagem registrada ainda. Conecte os dois sensores e passe o carro pelos feixes.
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
   <!-- TERMINAL DE MONITORAMENTO SERIAL (DIAGNÓSTICO EM TEMPO REAL) -->
   <div class="card">
     <div class="card-title">
@@ -906,6 +904,8 @@
       </div>
     </div>
   </div>
+  </details>
+
 
   <script>
     // --- ESTADO GLOBAL DOS DOIS SENSORES ---
