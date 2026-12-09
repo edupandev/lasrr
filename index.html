@@ -547,6 +547,14 @@
         <span>Correção de tempo do Sensor 2</span>
         <span><input type="number" id="cfgLag" step="0.1" min="-99" max="99" value="0.0" style="width: 90px;"> ms</span>
       </label>
+      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Só conta carros nesse sentido; o outro sentido é ignorado (comandos ab / ba / r0)">
+        <span>Sentido da marcação</span>
+        <span><select id="cfgSentido" style="width: 110px;">
+          <option value="ab">A → B</option>
+          <option value="ba">B → A</option>
+          <option value="r0">Os dois</option>
+        </select></span>
+      </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span>Limite do alarme</span>
         <span><input type="number" id="cfgMaxSpeed" step="5" min="1" value="60" style="width: 90px;"> km/h</span>
@@ -1224,6 +1232,7 @@
         if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
         if (typeof data.cameraDelayMs === 'number' && cfgCamDelay) cfgCamDelay.value = data.cameraDelayMs;
         if (typeof data.sensorLagMs === 'number' && cfgLag) cfgLag.value = data.sensorLagMs.toFixed(2);
+        if (SENTIDO_CMD[data.sentido] && cfgSentido) cfgSentido.value = SENTIDO_CMD[data.sentido];
       }
       else if (data.type === 'CONFIG_ALL') {
         const firstAfterConnect = initialSyncPending;
@@ -1253,6 +1262,9 @@
       else if (data.type === 'SAVED') {
         if (data.ok === false) {
           setCfgStatus('❌ Erro ao gravar na memória do Arduino', '#cf222e');
+        } else if (data.quiet) {
+          setCfgStatus('🎯 Fundo capturado e salvo. O Arduino agora envia só a velocidade (V+XXX.0). Para ver tudo de novo: "Desligar modo câmera".', '#1a7f37');
+          playBeep(990, 0.15);
         } else if (data.cameraOnly) {
           setCfgStatus('📷 Salvo. Modo câmera ATIVO: o Arduino já está marcando e envia só V+XXX.0. Pode desconectar o computador.', '#1a7f37');
           playBeep(990, 0.15);
@@ -1271,6 +1283,8 @@
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
     const cfgCamDelay = document.getElementById('cfgCamDelay');
     const cfgLag = document.getElementById('cfgLag');
+    const cfgSentido = document.getElementById('cfgSentido');
+    const SENTIDO_CMD = { 'A->B': 'ab', 'B->A': 'ba', 'AMBOS': 'r0' };
     const cfgStatus = document.getElementById('cfgStatus');
 
     function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -1308,6 +1322,7 @@
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
       if (typeof d.cameraDelayMs === 'number') cfgCamDelay.value = d.cameraDelayMs;
       if (typeof d.sensorLagMs === 'number') cfgLag.value = d.sensorLagMs.toFixed(2);
+      if (SENTIDO_CMD[d.sentido]) cfgSentido.value = SENTIDO_CMD[d.sentido];
       updateCutoffs();
     }
 
@@ -1326,6 +1341,7 @@
       if (lag > -100 && lag < 100) cmds.push('o' + lag.toFixed(2));
       const camDelay = parseInt(cfgCamDelay.value, 10);
       if (camDelay >= 0 && camDelay <= 10000) cmds.push('y' + camDelay);
+      cmds.push(cfgSentido.value);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
       applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
       return true;
@@ -1338,8 +1354,9 @@
 
     document.getElementById('btnCfgCapture').addEventListener('click', async () => {
       if (!requireDue()) return;
+      await sendDueCommand(cfgSentido.value); await sleepMs(120);
       await sendDueCommand('b');
-      setCfgStatus('🎯 Fundo capturado (ainda não salvo): confira os valores e salve.', '#9a6700');
+      setCfgStatus('🎯 Capturando o fundo...', '#9a6700');
     });
     document.getElementById('btnCfgSave').addEventListener('click', async () => {
       if (!requireDue()) return;

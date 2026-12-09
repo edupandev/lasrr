@@ -39,6 +39,16 @@
 
 DueFlashStorage flashStore;
 
+// ===================== AJUSTES RÁPIDOS (mude aqui antes de gravar) =====================
+// Sentido que conta: 1 = só A->B (Sensor 1 depois Sensor 2), 2 = só B->A, 0 = os dois sentidos.
+// Também dá para trocar pela serial (ab / ba / r0) e salvar ('s'); o salvo na memória vale mais.
+#define SENTIDO_PADRAO 1
+// true: depois de capturar o fundo ('b') o Arduino salva tudo e passa a enviar SÓ a velocidade
+// (V+XXX.0). Para voltar a ver tudo: comando c0.
+#define SILENCIA_APOS_FUNDO true
+// ========================================================================================
+uint8_t sentido = SENTIDO_PADRAO;
+
 // ===================== SAÍDA PARA A CÂMERA =====================
 // Modo SÓ CÂMERA: quando true, a Porta de Programação envia APENAS "V+XXX.0"
 // (todas as outras mensagens/JSON/telemetria são silenciadas). Comandos: c = liga, c0 = desliga.
@@ -94,11 +104,12 @@ float tolB = 0.50f;                   // Tolerância de corte do Sensor 2
 uint8_t filterSamplesRequired = 3;    // Amostras consecutivas para confirmação anti-ruído (~6ms)
 
 // --- CONFIGURAÇÃO SALVA NA MEMÓRIA FLASH DO DUE (o Due não tem EEPROM) ---
-// Formato "LAS3" (lê também LAS1/LAS2 das versões anteriores): o index.html lê com 'k' e grava com 's' / 'cs'.
+// Formato "LAS4" (lê também LAS1/LAS2/LAS3 das versões anteriores): o index.html lê com 'k' e grava com 's' / 'cs'.
 // Gravar um novo programa (Upload) apaga a flash: configure e salve de novo depois.
 const uint32_t CFG_MAGIC_V1 = 0x4C415331UL;  // "LAS1"
 const uint32_t CFG_MAGIC_V2 = 0x4C415332UL;  // "LAS2" (sem correção de tempo)
-const uint32_t CFG_MAGIC = 0x4C415333UL;     // "LAS3"
+const uint32_t CFG_MAGIC_V3 = 0x4C415333UL;  // "LAS3" (sem sentido)
+const uint32_t CFG_MAGIC = 0x4C415334UL;     // "LAS4"
 const uint32_t CFG_ADDR  = 0;
 
 // Correção de tempo entre os sensores (ms): quanto o Sensor 2 demora a mais que o Sensor 1 para
@@ -133,6 +144,7 @@ struct SavedConfig {
   uint8_t cameraOnly;
   uint16_t cameraDelayMs;
   float sensorLagMs;
+  uint8_t sentido;     // LAS4: 0 = os dois, 1 = A->B, 2 = B->A
   uint32_t checksum;
 };
 bool configLoadedFromFlash = false;
@@ -147,6 +159,14 @@ uint32_t configChecksum(const SavedConfig &c) { return checksumBytes((const uint
 bool loadConfig() {
   SavedConfig c;
   memcpy(&c, flashStore.readAddress(CFG_ADDR), sizeof(c));
+  if (c.magic == CFG_MAGIC_V3) {
+    // LAS3 = mesmo formato sem o campo sentido (o checksum vinha logo depois de sensorLagMs).
+    uint32_t ck; memcpy(&ck, (const uint8_t *)flashStore.readAddress(CFG_ADDR) + offsetof(SavedConfig, sentido), sizeof(ck));
+    if (ck != checksumBytes((const uint8_t *)&c, offsetof(SavedConfig, sentido))) return false;
+    c.sentido = SENTIDO_PADRAO;
+    c.magic = CFG_MAGIC;
+    c.checksum = configChecksum(c);
+  }
   if (c.magic == CFG_MAGIC_V1 || c.magic == CFG_MAGIC_V2) {
     // Configuração salva por uma versão anterior: lê no formato antigo, correção de tempo = 0.
     SavedConfigV2 o;
@@ -157,11 +177,13 @@ bool loadConfig() {
     c.filterSamplesRequired = o.filterSamplesRequired; c.cameraOnly = o.cameraOnly;
     c.cameraDelayMs = (o.magic == CFG_MAGIC_V2) ? o.cameraDelayMs : (uint16_t)ATRASO_CAMERA_MS;
     c.sensorLagMs = 0.0f;
+    c.sentido = SENTIDO_PADRAO;
     c.magic = CFG_MAGIC;
   } else if (c.magic != CFG_MAGIC || c.checksum != configChecksum(c)) {
     return false;
   }
   if (c.sensorLagMs > -100.0f && c.sensorLagMs < 100.0f) sensorLagMs = c.sensorLagMs;
+  if (c.sentido <= 2) sentido = c.sentido;
   trapDistanceMeters = c.trapDistanceMeters;
   maxSpeedLimitKmH = c.maxSpeedLimitKmH;
   bgDistA = c.bgDistA;  tolA = c.tolA;
@@ -184,6 +206,7 @@ bool saveConfig(bool cameraFlag) {
   c.cameraOnly = cameraFlag ? 1 : 0;
   c.cameraDelayMs = (uint16_t)ATRASO_CAMERA_MS;
   c.sensorLagMs = sensorLagMs;
+  c.sentido = sentido;
   c.checksum = configChecksum(c);
   return flashStore.write(CFG_ADDR, (byte *)&c, sizeof(c));
 }
@@ -199,6 +222,7 @@ void printConfigJson(Print &out) {
   out.print(F(",\"cameraOnly\":")); out.print(cameraOnly ? F("true") : F("false"));
   out.print(F(",\"cameraDelayMs\":")); out.print(ATRASO_CAMERA_MS);
   out.print(F(",\"sensorLagMs\":")); out.print(sensorLagMs, 2);
+  out.print(F(",\"sentido\":\"")); out.print(sentido == 1 ? F("A->B") : sentido == 2 ? F("B->A") : F("AMBOS")); out.print('"');
   out.print(F(",\"saved\":")); out.print(configLoadedFromFlash ? F("true") : F("false"));
   out.println(F("}"));
 }
@@ -350,6 +374,7 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   else if (cutMicrosA > 0) cutDurationSec = (float)cutMicrosA / 1000000.0f;
   else if (cutMicrosB > 0) cutDurationSec = (float)cutMicrosB / 1000000.0f;
   float estLengthM = speed_m_s * cutDurationSec;
+  (void)estLengthM;
 
   // Acionamento de alarme físico
   if (overspeed) {
@@ -357,28 +382,13 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
     digitalWrite(PIN_LED_ONBOARD, HIGH);
   }
 
-  // 1. Saída Formatada Amigável (Visualização em qualquer Monitor Serial)
-  OUT.println();
-  OUT.println(F("=================================================="));
-  OUT.print(F("⚡ PASSAGEM #")); OUT.print(passCounter);
-  OUT.println(F(" DETECTADA (ARDUINO DUE - HARDWARE TIMING)!"));
-  OUT.print(F("   Sentido: ")); OUT.println(dirDescription);
-  OUT.print(F("   Distância entre sensores (Δs): ")); OUT.print(trapDistanceMeters, 3); OUT.println(F(" m"));
-  OUT.print(F("   Tempo de Trânsito (Δt): ")); OUT.print(deltaMs, 3);
-  OUT.print(F(" ms (")); OUT.print(deltaMicros); OUT.println(F(" µs)"));
-  OUT.print(F("   VELOCIDADE: ")); OUT.print(speed_km_h, 2); OUT.print(F(" km/h  ("));
-  OUT.print(speed_m_s, 2); OUT.println(F(" m/s)"));
-  if (estLengthM > 0.05f) {
-    OUT.print(F("   Comprimento Estimado: ")); OUT.print(estLengthM, 2); OUT.println(F(" m"));
-  }
-  if (overspeed) {
-    OUT.println(F("   ⚠ ALERTA: VELOCIDADE ACIMA DO LIMITE CONFIGURADO!"));
-  } else {
-    OUT.println(F("   ✓ Velocidade regular."));
-  }
-  OUT.println(F("=================================================="));
+  // Modo silencioso / só câmera: nada de texto, só o V+XXX.0 agendado abaixo.
+  if (!cameraOnly) {
+  OUT.print(F("[PASSAGEM #")); OUT.print(passCounter); OUT.print(F("] ")); OUT.print(dirDescription);
+  OUT.print(F(" | ")); OUT.print(speed_km_h, 2); OUT.print(F(" km/h | dt ")); OUT.print(deltaMs, 3);
+  OUT.println(overspeed ? F(" ms | ACIMA DO LIMITE") : F(" ms"));
 
-  // 2. Saída em JSON para o Web App (lido diretamente pela interface)
+  // Saída em JSON para o Web App (lido diretamente pela interface)
   OUT.print(F("{\"type\":\"PASS\",\"id\":"));
   OUT.print(passCounter);
   OUT.print(F(",\"kmh\":"));
@@ -410,6 +420,7 @@ void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *d
   // partes diferentes do carro (para-choque x capô), o que distorce o tempo.
   OUT.print(F("   Corte: Sensor 1 leu ")); OUT.print(trigDistA, 2);
   OUT.print(F(" m | Sensor 2 leu ")); OUT.print(trigDistB, 2); OUT.println(F(" m"));
+  }
 
   // Saída para a câmera (V+XXX.0), ATRASO_CAMERA_MS depois da passagem
   agendaVelocidade((int)(speed_km_h + 0.5f));
@@ -426,23 +437,20 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
   // Cooldown de 350ms para evitar falsos múltiplos disparos pela lataria/reboque
   if (micros() - lastPassMicros < 350000UL) return;
 
+  // Sentido fixo: só o sensor de entrada inicia o cronômetro. Também ignora a entrada quando o sensor
+  // de saída já está cortado (é um carro na contramão terminando de passar).
+  if (trapState == IDLE && sentido != 0) {
+    if ((sensor == 'A' && sentido == 2) || (sensor == 'B' && sentido == 1)) return;
+    if ((sensor == 'A' && isBlockedB) || (sensor == 'B' && isBlockedA)) return;
+  }
   digitalWrite(PIN_LED_ONBOARD, HIGH);
 
   if (trapState == IDLE) {
-    if (sensor == 'A') {
-      trapState = WAITING_B;
-      triggerMicrosA = instantMicros;
-      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"A\",\"micros\":"));
-      OUT.print(instantMicros);
-      OUT.println(F("}"));
-      OUT.println(F("[Feixe 1 - Sensor 1] 🚨 Cortado! Cronômetro em hardware iniciado..."));
-    } else {
-      trapState = WAITING_A;
-      triggerMicrosB = instantMicros;
-      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"B\",\"micros\":"));
-      OUT.print(instantMicros);
-      OUT.println(F("}"));
-      OUT.println(F("[Feixe 2 - Sensor 2] 🚨 Cortado! Cronômetro em hardware iniciado..."));
+    if (sensor == 'A') { trapState = WAITING_B; triggerMicrosA = instantMicros; }
+    else               { trapState = WAITING_A; triggerMicrosB = instantMicros; }
+    if (!cameraOnly) {
+      OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"")); OUT.print(sensor);
+      OUT.print(F("\",\"micros\":")); OUT.print(instantMicros); OUT.println(F("}"));
     }
   } else if (trapState == WAITING_B && sensor == 'B') {
     // Ida (1->2): desconta o atraso do Sensor 2 em relação ao Sensor 1
@@ -602,6 +610,21 @@ void processSerialCommands() {
       OUT.print(F(",\"tolB\":"));
       OUT.print(tolB, 2);
       OUT.println(F("}"));
+      if (SILENCIA_APOS_FUNDO && !cameraOnly) {
+        // Fundo capturado: grava tudo e passa a mandar só a velocidade (V+XXX.0). c0 volta ao normal.
+        bool ok = saveConfig(true);
+        if (ok) configLoadedFromFlash = true;
+        OUT.print(F("{\"type\":\"SAVED\",\"cameraOnly\":true,\"quiet\":true,\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
+        txq.drain();
+        cameraOnly = true;
+      }
+    }
+    // Sentido: ab = só A->B, ba = só B->A, r0 = os dois
+    else if (cmd.equalsIgnoreCase("ab") || cmd.equalsIgnoreCase("ba") || cmd.equalsIgnoreCase("r0")) {
+      sentido = cmd.equalsIgnoreCase("ab") ? 1 : cmd.equalsIgnoreCase("ba") ? 2 : 0;
+      trapState = IDLE;
+      OUT.print(F("{\"type\":\"CONFIG\",\"sentido\":\""));
+      OUT.print(sentido == 1 ? F("A->B") : sentido == 2 ? F("B->A") : F("AMBOS")); OUT.println(F("\"}"));
     }
     // Ajuste de Tolerância (ex: t0.50 ou t0.30)
     else if (cmd.startsWith("t") || cmd.startsWith("T")) {
@@ -717,7 +740,8 @@ void processSerialCommands() {
     }
     else if (cmd.equals("?") || cmd.equalsIgnoreCase("help")) {
       OUT.println(F("\n--- COMANDOS DISPONÍVEIS NO ARDUINO DUE ---"));
-      OUT.println(F("  b        -> Captura distâncias atuais como parede de fundo Sensor 1 e 2"));
+      OUT.println(F("  b        -> Captura o fundo; salva e passa a enviar só a velocidade"));
+      OUT.println(F("  ab / ba / r0 -> Sentido: só A->B / só B->A / os dois"));
       OUT.println(F("  d<valor> -> Ajusta distância física entre sensores (ex: d0.50)"));
       OUT.println(F("  t<valor> -> Ajusta tolerância do feixe em metros (ex: t0.50)"));
       OUT.println(F("  f<n>     -> Ajusta filtro anti-ruído em amostras (ex: f3)"));
@@ -762,23 +786,10 @@ void setup() {
   // Aguarda estabilização da conexão serial e inicialização do circuito
   delay(1200);
 
-  OUT.println(F("\n========================================================"));
-  OUT.println(F("   VELOCÍMETRO LASER DUPLO MESKERNEL PTFH - ARDUINO DUE  "));
-  OUT.println(F("          Hardware Timing @ 84 MHz (Microsegundos)       "));
-  OUT.println(F("========================================================"));
-  OUT.println(F("Pinagem Ativa:"));
-  OUT.println(F("  Sensor 1 -> Serial2 (RX2=17, TX2=16) | PWR_EN: Pino D2"));
-  OUT.println(F("  Sensor 2 -> Serial3 (RX3=15, TX3=14) | PWR_EN: Pino D3"));
-  OUT.println(F("  Saída Velocidade: Porta de Programação USB (115200 bps)"));
-  OUT.print(F("Distância Inicial entre Sensores (Δs): "));
-  OUT.print(trapDistanceMeters, 3);
-  OUT.println(F(" m"));
-  OUT.print(F("Filtro Anti-Ruído: "));
-  OUT.print(filterSamplesRequired);
-  OUT.println(F(" amostras consecutivas"));
+  OUT.println(F("\n[DUE] Velocímetro laser PTFH (Arduino Due). Comandos: ?"));
   OUT.println(configLoadedFromFlash ? F("Configuração: carregada da memória do Arduino")
                                     : F("Configuração: padrão (nada salvo ainda)"));
-  printConfigJson(OUT);
+  if (!cameraOnly) printConfigJson(OUT);
 
   // Inicializa as UARTs de Hardware conforme seu circuito
   // Sensor 1: Serial2 (Pino 17 RX2, Pino 16 TX2)
@@ -821,16 +832,17 @@ void loop() {
 
   // 4. Watchdog de Timeout de Passagem Incompleta (5 segundos)
   if (trapState == WAITING_B && (micros() - triggerMicrosA > timeoutMicros)) {
-    OUT.println(F("[Timeout] Objeto cortou Feixe 1 mas não atingiu Feixe 2. Passagem cancelada."));
-    OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
+    if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
     trapState = IDLE;
     digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && (micros() - triggerMicrosB > timeoutMicros)) {
-    OUT.println(F("[Timeout] Objeto cortou Feixe 2 mas não atingiu Feixe 1. Passagem cancelada."));
-    OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
+    if (!cameraOnly) OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
     trapState = IDLE;
     digitalWrite(PIN_LED_ONBOARD, LOW);
   }
+
+  // Modo silencioso / só câmera: pula taxa e telemetria (nem monta o texto)
+  if (cameraOnly) return;
 
   // 5. Cálculo de Taxa de Amostragem (Hz) a cada 1 segundo
   unsigned long nowMs = millis();
@@ -843,8 +855,8 @@ void loop() {
     lastRateCalcMillis = nowMs;
   }
 
-  // 6. Telemetria Contínua para a Interface Web (10 vezes por segundo = a cada 100ms)
-  if (nowMs - lastTelemetryMillis >= 50UL) {   // 20x por segundo, pela fila (não trava a medição)
+  // 6. Telemetria Contínua para a Interface Web (20 vezes por segundo, pela fila: não trava a medição)
+  if (nowMs - lastTelemetryMillis >= 50UL) {
     lastTelemetryMillis = nowMs;
     OUT.print(F("{\"type\":\"TELEMETRY\",\"distA\":"));
     OUT.print(currentDistA, 2);

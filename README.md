@@ -8,7 +8,7 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 
 ## Qual programa gravar no Arduino Due
 
-- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com saída `V+XXX.0` para a câmera depois do atraso da foto, modo só câmera, saída serial sem travar, limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
+- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com saída `V+XXX.0` para a câmera depois do atraso da foto, modo só câmera, saída serial sem travar, sentido configurável (A → B ou B → A), modo silencioso depois de capturar o fundo, limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
 - `arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino`: versão alternativa, com leitura intercalada dos sensores, rearme com os dois feixes livres e descarte de passagens em que frente e traseira não conferem.
 
 Os dois precisam da biblioteca **DueFlashStorage** e funcionam com o mesmo `index.html`.
@@ -137,7 +137,8 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 
 | Comando | Descrição | Exemplo |
 |:---|:---|:---|
-| `b` | Captura as distâncias atuais como parede de fundo para os sensores A e B | `b` |
+| `b` | Captura as distâncias atuais como parede de fundo para os sensores A e B. No `laser/laser.ino` também **salva tudo e passa a enviar só a velocidade** (`V+XXX.0`); `c0` volta a mostrar tudo | `b` |
+| `ab` / `ba` / `r0` | Sentido que conta: só A → B / só B → A / os dois (só no `laser/laser.ino`; padrão em `SENTIDO_PADRAO` no topo do código) | `ab` |
 | `d<valor>` | Ajusta a distância física entre os sensores em metros ($\Delta s$) | `d0.50` ou `d1.25` |
 | `t<valor>` | Ajusta a tolerância de detecção da parede de fundo em metros | `t0.50` |
 | `f<n>` | Ajusta o filtro anti-ruído em número de amostras consecutivas | `f3` |
