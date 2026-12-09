@@ -8,7 +8,7 @@ Suporta **Arduino Due** (Hardware Timing nativo a 84 MHz com saída pela Porta d
 
 ## Qual programa gravar no Arduino Due
 
-- **`laser/laser.ino` (recomendado):** a medição do primeiro programa (a que funcionou melhor em campo) com **log de distâncias e passagens em texto na porta de programação**, saída serial sem travar, mesmo ponto do carro nos dois feixes (só a frente de um carro novo inicia a medição; cortes curtos e leituras fora de 3–250 km/h são descartados), antitravamento (watchdog de 4 s, sensor mudo é reativado e, se preciso, religado pelo PWR_EN), sentido configurável (A → B ou B → A), limpeza do buffer atrasado dos lasers, diagnóstico da distância lida no corte e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
+- **`laser/laser.ino` (recomendado):** o programa original (o que funcionou melhor em campo): marca a entrada no feixe A e a entrada no feixe B e calcula v = Δs ÷ Δt; sentido configurável (A → B, B → A ou os dois), correção de tempo do Sensor 2, saída serial sem travar (telemetria JSON 20x/s + mensagens), limpeza do buffer atrasado dos lasers e configuração salva na memória do Arduino (lida e gravada pelo `index.html`).
 - `arduino_due_dual_ptfh_speed/arduino_due_dual_ptfh_speed.ino`: versão alternativa, com leitura intercalada dos sensores, rearme com os dois feixes livres e descarte de passagens em que frente e traseira não conferem.
 
 Os dois precisam da biblioteca **DueFlashStorage** e funcionam com o mesmo `index.html`.
@@ -106,21 +106,7 @@ Abra o navegador Google Chrome ou Microsoft Edge em: **`http://localhost:3333`**
 1. Clique em **`🔌 Conectar Arduino Due`**. O painel mostra o que já está salvo no Arduino.
 2. **Distância de fundo:** com a pista vazia, clique em **`🎯 Capturar fundo agora`** ou digite os valores de **Fundo Sensor 1** e **Fundo Sensor 2**.
 3. Confira a **Distância entre sensores (Δs)**, a tolerância, o filtro e o limite do alarme.
-4. Clique em **`💾 Salvar no Arduino`**: grava tudo na memória do Arduino (o `🎯 Capturar fundo agora` já salva o fundo sozinho).
-
-### Log na porta de programação (`laser/laser.ino`)
-
-Abra o Monitor Serial da Arduino IDE (115200 bps) ou o terminal da página. O Arduino imprime:
-
-```
-DIST t=12850 A=4.00 B=4.20 cA=0 cB=0 st=IDLE        <- distância dos dois lasers (h<n> vezes por segundo; "-" = sem eco)
-STATUS hzA=489 hzB=489 semEcoA=3 semEcoB=0          <- 1x por segundo: leituras/s e leituras sem eco
-CORTE A t=12851234                                  <- frente do carro entrou no feixe A (µs)
-PASSAGEM n=7 A->B v=48.37 km/h dt=37.212 ms ds=0.500 m
-DESCARTE corte curto no feixe de entrada (nao era carro)
-```
-
-`cA`/`cB` = feixe cortado (1) ou livre (0); `st` = esperando (`IDLE`) ou cronometrando (`WAIT_B`/`WAIT_A`). A configuração continua em JSON (`{"type":"CONFIG_ALL",...}`).
+4. Clique em **`💾 Salvar no Arduino`**: grava tudo na memória do Arduino.
 
 ### Operando com o Arduino Due:
 1. No topo da página, no painel azul **Arduino Due &bull; Alta Precisão Hardware**, clique em **`🔌 Conectar Arduino Due`**.
@@ -146,7 +132,7 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 
 | Comando | Descrição | Exemplo |
 |:---|:---|:---|
-| `b` | Captura as distâncias atuais como parede de fundo para os sensores A e B (no `laser/laser.ino` já salva) | `b` |
+| `b` | Captura as distâncias atuais como parede de fundo para os sensores A e B (salve com `s`) | `b` |
 | `ab` / `ba` / `r0` | Sentido que conta: só A → B / só B → A / os dois (só no `laser/laser.ino`; padrão em `SENTIDO_PADRAO` no topo do código) | `ab` |
 | `d<valor>` | Ajusta a distância física entre os sensores em metros ($\Delta s$) | `d0.50` ou `d1.25` |
 | `t<valor>` | Ajusta a tolerância de detecção da parede de fundo em metros | `t0.50` |
@@ -155,7 +141,6 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 | `z` | Zera o contador de passagens | `z` |
 | `ga<m>` / `gb<m>` / `g<m>` | Define a distância de fundo do Sensor 1 / Sensor 2 / dos dois | `ga4.20` |
 | `l<km/h>` | Limite de velocidade para o alarme | `l60` |
-| `h<n>` | Linhas `DIST` do log por segundo (0 = desliga, até 100; padrão 20) (só no `laser/laser.ino`) | `h20` |
 | `o<ms>` | Correção de tempo do Sensor 2 (quanto ele demora a mais que o Sensor 1 para acusar o corte); calculada pela calibração do `index.html` (só no `laser/laser.ino`) | `o2.5` |
 | `s` | Salva a configuração na memória flash do Arduino | `s` |
 | `k` | Mostra a configuração atual em JSON (`CONFIG_ALL`) | `k` |
@@ -164,9 +149,4 @@ Você pode enviar comandos pela interface Web ou pelo Monitor Serial da Arduino 
 
 ## Como a velocidade é calculada (`laser/laser.ino`)
 
-**v = Δs ÷ Δt**, onde Δt é o tempo entre a **entrada da frente do carro no feixe A** e a **entrada da frente no feixe B** (ou B → A, conforme o sentido configurado), com a correção de tempo do Sensor 2, se houver.
-
-- A entrada é a 1ª leitura do corte, confirmada por N leituras seguidas (filtro anti-ruído).
-- O horário de cada leitura é o de chegada do pacote do laser (descontando o que ainda está na fila da serial).
-- Descartes: feixe de entrada liberou antes de a frente chegar no de saída, ou velocidade fora de 3–250 km/h.
-- O laser lê a cada ~2 ms (~490 Hz, perto do máximo do PTFH); com Δs = 50 cm isso limita a precisão a alguns %. Use uma tolerância bem abaixo da altura do para-choque (ex.: 0,3 m) para os dois feixes pegarem o mesmo ponto da frente.
+**v = Δs ÷ Δt**, onde Δt é o tempo entre o **corte do feixe A** e o **corte do feixe B** (ou B → A, conforme o sentido configurado), com a correção de tempo do Sensor 2, se houver. Cada corte é a 1ª leitura abaixo de (fundo − tolerância), confirmada por N leituras seguidas (filtro anti-ruído).

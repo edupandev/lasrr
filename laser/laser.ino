@@ -46,16 +46,6 @@ DueFlashStorage flashStore;
 // ========================================================================================
 uint8_t sentido = SENTIDO_PADRAO;
 
-// ===================== SAÍDA: LOG NA PORTA DE PROGRAMAÇÃO =====================
-// Linhas de texto (115200 bps), fáceis de ler no Monitor Serial:
-//   DIST t=<ms> A=<m> B=<m> cA=<0/1> cB=<0/1> st=<IDLE|WAIT_B|WAIT_A>   (LOG_HZ vezes por segundo; "-" = sem eco)
-//   STATUS hzA=<leituras/s> hzB=<leituras/s> semEcoA=<n> semEcoB=<n>    (1 vez por segundo)
-//   CORTE A t=<µs>                                                        (frente do carro entrou no feixe)
-//   PASSAGEM n=<n> A->B v=<km/h> km/h dt=<ms> ms ds=<m> m [ACIMA_DO_LIMITE]
-//   DESCARTE <motivo>   /   TIMEOUT A   /   REATIVA A
-// A configuração continua em JSON ({"type":"CONFIG_ALL",...}) para o index.html.
-uint16_t logHz = 20;   // linhas DIST por segundo (h<n>: 0 = desliga, até 100); salvo no Arduino
-
 // Fila de saída SEM TRAVAR: o buffer de saída da serial do Due tem só 128 bytes. Escrevendo direto,
 // a telemetria (~190 caracteres) enchia o buffer e o Arduino ficava parado esperando; nesse tempo os
 // pacotes dos lasers acumulavam e eram lidos com horário atrasado, errando o tempo entre os feixes.
@@ -133,8 +123,8 @@ struct SavedConfig {
   float bgDistB;
   float tolB;
   uint8_t filterSamplesRequired;
-  uint8_t reservado;   // era o modo câmera (removido)
-  uint16_t logHz;      // era o atraso da câmera
+  uint8_t reservado1;   // era o modo câmera (removido)
+  uint16_t reservado2;  // era o atraso da câmera (removido)
   float sensorLagMs;
   uint8_t sentido;     // LAS4: 0 = os dois, 1 = A->B, 2 = B->A
   uint32_t checksum;
@@ -166,8 +156,7 @@ bool loadConfig() {
     if (o.checksum != checksumBytes((const uint8_t *)&o, offsetof(SavedConfigV2, checksum))) return false;
     c.trapDistanceMeters = o.trapDistanceMeters; c.maxSpeedLimitKmH = o.maxSpeedLimitKmH;
     c.bgDistA = o.bgDistA; c.tolA = o.tolA; c.bgDistB = o.bgDistB; c.tolB = o.tolB;
-    c.filterSamplesRequired = o.filterSamplesRequired; c.reservado = 0;
-    c.logHz = 20;
+    c.filterSamplesRequired = o.filterSamplesRequired;
     c.sensorLagMs = 0.0f;
     c.sentido = SENTIDO_PADRAO;
     c.magic = CFG_MAGIC;
@@ -180,11 +169,7 @@ bool loadConfig() {
   maxSpeedLimitKmH = c.maxSpeedLimitKmH;
   bgDistA = c.bgDistA;  tolA = c.tolA;
   bgDistB = c.bgDistB;  tolB = c.tolB;
-  // fundo salvo a partir de uma leitura sem eco (~6000 m) não serve: volta ao padrão
-  if (!(bgDistA > 0.1f && bgDistA < 200.0f)) bgDistA = 4.00f;
-  if (!(bgDistB > 0.1f && bgDistB < 200.0f)) bgDistB = 4.00f;
   filterSamplesRequired = c.filterSamplesRequired;
-  logHz = (c.logHz <= 100) ? c.logHz : 20;   // valor antigo da câmera (ex.: 900 ms) volta ao padrão
   return true;
 }
 
@@ -197,8 +182,6 @@ bool saveConfig() {
   c.bgDistA = bgDistA;  c.tolA = tolA;
   c.bgDistB = bgDistB;  c.tolB = tolB;
   c.filterSamplesRequired = filterSamplesRequired;
-  c.reservado = 0;
-  c.logHz = logHz;
   c.sensorLagMs = sensorLagMs;
   c.sentido = sentido;
   c.checksum = configChecksum(c);
@@ -213,7 +196,6 @@ void printConfigJson(Print &out) {
   out.print(F(",\"bgB\":")); out.print(bgDistB, 3);
   out.print(F(",\"tolB\":")); out.print(tolB, 2);
   out.print(F(",\"filterSamples\":")); out.print(filterSamplesRequired);
-  out.print(F(",\"logHz\":")); out.print(logHz);
   out.print(F(",\"sensorLagMs\":")); out.print(sensorLagMs, 2);
   out.print(F(",\"sentido\":\"")); out.print(sentido == 1 ? F("A->B") : sentido == 2 ? F("B->A") : F("AMBOS")); out.print('"');
   out.print(F(",\"saved\":")); out.print(configLoadedFromFlash ? F("true") : F("false"));
@@ -252,48 +234,6 @@ float pendingDistA = 0.0f, pendingDistB = 0.0f;
 float trigDistA = 0.0f, trigDistB = 0.0f;
 uint8_t countBlockedA = 0;
 uint8_t countBlockedB = 0;
-// Leituras sem eco: acima do alcance do PTFH ou bem além do fundo (o chão não fica mais longe que ele)
-const float DIST_MAX_M = 200.0f;
-const float DIST_ALEM_FUNDO_M = 2.0f;
-unsigned long semEcoA = 0, semEcoB = 0;   // contadores (telemetria)
-const uint8_t SEM_ECO_CORTE = 8;          // ~16 ms seguidos sem eco = corte (carro escuro)
-uint8_t semEcoSeguidosA = 0, semEcoSeguidosB = 0;
-unsigned long semEcoInicioA = 0, semEcoInicioB = 0;
-uint8_t countClearA = 0;          // pacotes livres seguidos (o feixe só libera depois de filterSamplesRequired)
-uint8_t countClearB = 0;
-unsigned long pendingClearA = 0, pendingClearB = 0;
-
-// REARME: depois de uma passagem (ou cancelamento), só mede de novo quando os DOIS feixes ficarem
-// livres por REARME_MS. Assim o próximo disparo é sempre a FRENTE de um carro novo, nunca a lataria,
-// o vão entre cabine e carroceria ou um reboque do mesmo veículo.
-const unsigned long REARME_MS = 150;
-bool armado = true;
-unsigned long livresDesdeMs = 0;
-
-// Limites de velocidade aceita (fora disso é leitura falsa e é descartada)
-const float VEL_MIN_KMH = 3.0f;
-const float VEL_MAX_KMH = 250.0f;
-
-// Cada byte a 115200 bps leva 86,8 µs. O horário de um pacote é corrigido pelo que já chegou depois
-// dele e ainda está na fila da serial: assim o atraso do loop não entra na medida.
-const uint32_t US_POR_BYTE = 87;
-
-// ANTITRAVAMENTO
-// 1) Watchdog do Due: se o loop parar por mais de 4 s por qualquer motivo, o Arduino reinicia sozinho
-//    (a configuração salva volta igual). O core chama watchdogSetup() antes do setup().
-void watchdogSetup(void) { watchdogEnable(4000); }
-// 2) Vigia dos sensores: sensor sem mandar pacote por SENSOR_MUDO_MS é reativado; se continuar mudo
-//    depois de 3 tentativas, a alimentação dele (PWR_EN) é desligada e religada.
-const unsigned long SENSOR_MUDO_MS = 2000;       // sem pacote por 2 s = mudo
-const unsigned long INTERVALO_REATIVA_MS = 5000; // tenta de novo no máximo a cada 5 s
-unsigned long ultimoPacoteMsA = 0, ultimoPacoteMsB = 0;
-unsigned long ultimaTentativaMsA = 0, ultimaTentativaMsB = 0;
-uint8_t tentativasA = 0, tentativasB = 0;
-// 3) Alarme sem delay(): o pino de alarme desliga sozinho depois de 120 ms
-unsigned long alarmeAteMs = 0;
-// 4) Comandos lidos caractere a caractere (sem readStringUntil, que espera até 1 s)
-char cmdBuf[32];
-uint8_t cmdLen = 0;
 bool isBlockedA = false;
 bool isBlockedB = false;
 
@@ -347,40 +287,6 @@ void wakeSensors() {
   OUT.println(F("{\"type\":\"ACK\",\"msg\":\"Sensores ativados com sucesso!\"}"));
 }
 
-// Reativa só um sensor SEM PARAR O ARDUINO: cada etapa roda numa volta do loop e espera pelo relógio
-// (millis), nunca com delay(). Assim a leitura do outro laser e o log continuam normais.
-struct Reativacao { uint8_t passo; unsigned long proximoMs; };
-Reativacao reatA = {0, 0}, reatB = {0, 0};
-
-void iniciaReativacao(char sensor) {
-  Reativacao &r = (sensor == 'A') ? reatA : reatB;
-  uint8_t &tent = (sensor == 'A') ? tentativasA : tentativasB;
-  if (r.passo != 0) return;                 // já em andamento
-  tent++;
-  OUT.print(F("REATIVA ")); OUT.print(sensor); OUT.print(F(" tentativa=")); OUT.println(tent);
-  r.passo = (tent > 3) ? 1 : 3;             // depois de 3 tentativas, religa a alimentação antes
-  if (tent > 3) tent = 0;
-  r.proximoMs = millis();
-}
-
-void andaReativacao(char sensor) {
-  Reativacao &r = (sensor == 'A') ? reatA : reatB;
-  if (r.passo == 0 || (long)(millis() - r.proximoMs) < 0) return;
-  Stream &port = (sensor == 'A') ? (Stream &)Serial2 : (Stream &)Serial3;
-  int pino = (sensor == 'A') ? PIN_PWR_EN_1 : PIN_PWR_EN_2;
-  unsigned long espera = 40;
-  switch (r.passo) {
-    case 1: digitalWrite(pino, LOW);  espera = 300; break;   // desliga a alimentação do sensor
-    case 2: digitalWrite(pino, HIGH); espera = 150; break;   // religa e espera ele subir
-    case 3: port.print("O\r\n"); break;                     // laser ligado
-    case 4: port.write(CMD_FREQ_100HZ, sizeof(CMD_FREQ_100HZ)); break;
-    case 5: port.write(CMD_CONTINUOUS, sizeof(CMD_CONTINUOUS)); break;
-    case 6: port.print("C\r\n"); r.passo = 0; return;       // modo contínuo: fim
-  }
-  r.passo++;
-  r.proximoMs = millis() + espera;
-}
-
 // Power Cycle (desliga e liga os pinos PWR_EN para reset físico dos sensores)
 void powerCycleSensors() {
   OUT.println(F("[DUE] Executando Power Cycle nos sensores (D2/D3 -> LOW -> HIGH)..."));
@@ -395,51 +301,77 @@ void powerCycleSensors() {
 
 
 
-
-char passEntrada = 'A';
-uint32_t passE0 = 0, passX0 = 0;
-
-void rejeita(const __FlashStringHelper *motivo, float kmh) {
-  OUT.print(F("DESCARTE ")); OUT.print(motivo);
-  if (kmh > 0.0f) { OUT.print(F(" v=")); OUT.print(kmh, 1); OUT.print(F(" km/h")); }
-  OUT.println();
-}
-
-
-
-float kmhDe(uint32_t dtCorrigidoUs) { return trapDistanceMeters / ((float)dtCorrigidoUs / 1000000.0f) * 3.6f; }
-
-// Finaliza a passagem quando a frente do carro entra no segundo feixe:
-// velocidade = Δs ÷ (entrada no feixe de saída − entrada no feixe de entrada), já com a correção de tempo
+// Finaliza o cálculo de velocidade quando o segundo feixe é acionado
 void finalizeSpeed(unsigned long deltaMicros, const char *dirCode, const char *dirDescription) {
-  (void)dirDescription;
-  if (deltaMicros == 0) return;
-  float speed_km_h = kmhDe(deltaMicros);
-  if (speed_km_h < VEL_MIN_KMH || speed_km_h > VEL_MAX_KMH) { rejeita(F("velocidade fora do limite"), speed_km_h); return; }
+  float deltaSec = (float)deltaMicros / 1000000.0f;
+  if (deltaSec <= 0.000001f) return;
+
+  float speed_m_s = trapDistanceMeters / deltaSec;
+  float speed_km_h = speed_m_s * 3.6f;
+  float deltaMs = (float)deltaMicros / 1000.0f;
 
   passCounter++;
   lastPassMicros = micros();
   bool overspeed = (speed_km_h > maxSpeedLimitKmH);
+
+  // Duração de oclusão de feixe (estimativa de comprimento do veículo)
+  unsigned long cutMicrosA = (clearMicrosA > triggerMicrosA) ? (clearMicrosA - triggerMicrosA) : 0;
+  unsigned long cutMicrosB = (clearMicrosB > triggerMicrosB) ? (clearMicrosB - triggerMicrosB) : 0;
+  float cutDurationSec = 0.0f;
+  if (cutMicrosA > 0 && cutMicrosB > 0) cutDurationSec = ((float)cutMicrosA + (float)cutMicrosB) / 2000000.0f;
+  else if (cutMicrosA > 0) cutDurationSec = (float)cutMicrosA / 1000000.0f;
+  else if (cutMicrosB > 0) cutDurationSec = (float)cutMicrosB / 1000000.0f;
+  float estLengthM = speed_m_s * cutDurationSec;
+  (void)estLengthM;
+
+  // Acionamento de alarme físico
   if (overspeed) {
     digitalWrite(PIN_ALARM, HIGH);
     digitalWrite(PIN_LED_ONBOARD, HIGH);
-    alarmeAteMs = millis() + 120;   // desliga no loop, sem parar a leitura dos sensores
   }
-  OUT.print(F("PASSAGEM n=")); OUT.print(passCounter);
-  OUT.print(' '); OUT.print(dirCode);
-  OUT.print(F(" v=")); OUT.print(speed_km_h, 2);
-  OUT.print(F(" km/h dt=")); OUT.print((float)deltaMicros / 1000.0f, 3);
-  OUT.print(F(" ms ds=")); OUT.print(trapDistanceMeters, 3);
-  OUT.print(F(" m"));
-  if (overspeed) OUT.print(F(" ACIMA_DO_LIMITE"));
-  OUT.println();
-}
 
-// Fim de uma passagem (medida ou descartada): espera os dois feixes liberarem antes de medir de novo
-void encerraPassagem() {
-  trapState = IDLE;
-  armado = false;
-  digitalWrite(PIN_LED_ONBOARD, LOW);
+  OUT.print(F("[PASSAGEM #")); OUT.print(passCounter); OUT.print(F("] ")); OUT.print(dirDescription);
+  OUT.print(F(" | ")); OUT.print(speed_km_h, 2); OUT.print(F(" km/h | dt ")); OUT.print(deltaMs, 3);
+  OUT.println(overspeed ? F(" ms | ACIMA DO LIMITE") : F(" ms"));
+
+  // Saída em JSON para o Web App (lido diretamente pela interface)
+  OUT.print(F("{\"type\":\"PASS\",\"id\":"));
+  OUT.print(passCounter);
+  OUT.print(F(",\"kmh\":"));
+  OUT.print(speed_km_h, 2);
+  OUT.print(F(",\"ms\":"));
+  OUT.print(speed_m_s, 2);
+  OUT.print(F(",\"deltaMs\":"));
+  OUT.print(deltaMs, 3);
+  OUT.print(F(",\"deltaUs\":"));
+  OUT.print(deltaMicros);
+  OUT.print(F(",\"trapDist\":"));
+  OUT.print(trapDistanceMeters, 3);
+  OUT.print(F(",\"dir\":\""));
+  OUT.print(dirCode);
+  OUT.print(F("\",\"overspeed\":"));
+  OUT.print(overspeed ? F("true") : F("false"));
+  OUT.print(F(",\"cutMsA\":"));
+  OUT.print((float)cutMicrosA / 1000.0f, 1);
+  OUT.print(F(",\"cutMsB\":"));
+  OUT.print((float)cutMicrosB / 1000.0f, 1);
+  OUT.print(F(",\"estLengthM\":"));
+  OUT.print(estLengthM, 2);
+  OUT.print(F(",\"trigDistA\":"));
+  OUT.print(trigDistA, 2);
+  OUT.print(F(",\"trigDistB\":"));
+  OUT.print(trigDistB, 2);
+  OUT.println(F("}"));
+  // Distância lida no corte (0 = laser sem eco). Valores bem diferentes = os feixes pegaram
+  // partes diferentes do carro (para-choque x capô), o que distorce o tempo.
+  OUT.print(F("   Corte: Sensor 1 leu ")); OUT.print(trigDistA, 2);
+  OUT.print(F(" m | Sensor 2 leu ")); OUT.print(trigDistB, 2); OUT.println(F(" m"));
+
+  if (overspeed) {
+    delay(120);
+    digitalWrite(PIN_ALARM, LOW);
+    digitalWrite(PIN_LED_ONBOARD, LOW);
+  }
 }
 
 // Disparo instantâneo do feixe
@@ -449,7 +381,6 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
 
   // Sentido fixo: só o sensor de entrada inicia o cronômetro. Também ignora a entrada quando o sensor
   // de saída já está cortado (é um carro na contramão terminando de passar).
-  if (trapState == IDLE && !armado) return;   // ainda é o carro anterior
   if (trapState == IDLE && sentido != 0) {
     if ((sensor == 'A' && sentido == 2) || (sensor == 'B' && sentido == 1)) return;
     if ((sensor == 'A' && isBlockedB) || (sensor == 'B' && isBlockedA)) return;
@@ -459,41 +390,36 @@ void onSensorTriggered(char sensor, unsigned long instantMicros) {
   if (trapState == IDLE) {
     if (sensor == 'A') { trapState = WAITING_B; triggerMicrosA = instantMicros; }
     else               { trapState = WAITING_A; triggerMicrosB = instantMicros; }
-    OUT.print(F("CORTE ")); OUT.print(sensor); OUT.print(F(" t=")); OUT.println(instantMicros);
+    OUT.print(F("{\"type\":\"TRIGGER\",\"sensor\":\"")); OUT.print(sensor);
+    OUT.print(F("\",\"micros\":")); OUT.print(instantMicros); OUT.println(F("}"));
   } else if (trapState == WAITING_B && sensor == 'B') {
     // Ida (1->2): desconta o atraso do Sensor 2 em relação ao Sensor 1
     long corrigido = (long)(instantMicros - triggerMicrosA) - (long)(sensorLagMs * 1000.0f);
     unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
-    // Mesmo carro: o 1º feixe tem que continuar cortado quando a frente chega no 2º
-    if (!isBlockedA) rejeita(F("feixe 1 liberou antes do 2 (nao e o mesmo carro)"), 0);
-    else if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      passEntrada = 'A'; passE0 = triggerMicrosA; passX0 = instantMicros;
+    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "A->B", "Sensor 1 ➔ Sensor 2 (Ida)");
     }
-    encerraPassagem();
+    trapState = IDLE;
+    isBlockedA = false;
+    isBlockedB = false;
+    digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && sensor == 'A') {
     // Volta (2->1): soma o atraso do Sensor 2 (o cronômetro começou atrasado)
     long corrigido = (long)(instantMicros - triggerMicrosB) + (long)(sensorLagMs * 1000.0f);
     unsigned long deltaMicros = corrigido > 0 ? (unsigned long)corrigido : 0;
-    if (!isBlockedB) rejeita(F("feixe 2 liberou antes do 1 (nao e o mesmo carro)"), 0);
-    else if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
-      passEntrada = 'B'; passE0 = triggerMicrosB; passX0 = instantMicros;
+    if (deltaMicros > 400 && deltaMicros <= timeoutMicros) {
       finalizeSpeed(deltaMicros, "B->A", "Sensor 2 ➔ Sensor 1 (Volta)");
     }
-    encerraPassagem();
+    trapState = IDLE;
+    isBlockedA = false;
+    isBlockedB = false;
+    digitalWrite(PIN_LED_ONBOARD, LOW);
   }
 }
 
 void onSensorCleared(char sensor, unsigned long instantMicros) {
   if (sensor == 'A') clearMicrosA = instantMicros;
   else clearMicrosB = instantMicros;
-
-  // O feixe de entrada liberou antes de a frente chegar no de saída: não era um carro (ruído, folha,
-  // pássaro). Cancela sem medir e continua armado para o carro de verdade.
-  if ((trapState == WAITING_B && sensor == 'A') || (trapState == WAITING_A && sensor == 'B')) {
-    trapState = IDLE;
-    OUT.println(F("DESCARTE corte curto no feixe de entrada (nao era carro)"));
-  }
 
   if (!isBlockedA && !isBlockedB) {
     digitalWrite(PIN_LED_ONBOARD, LOW);
@@ -518,24 +444,10 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
         if (idx < totalLen) break;
 
         if (calcCRC(buf, totalLen - 1) == buf[totalLen - 1]) {
-          // Horário em que o pacote terminou de chegar (desconta os bytes que vieram depois dele)
-          unsigned long pktMicros = micros() - (unsigned long)port.available() * US_POR_BYTE;
           bool isValid = ((buf[4] | (buf[5] << 8)) == 1);
           uint16_t rawDist = buf[6] | (buf[7] << 8);
           float distM = (float)rawDist / 10.0f; // decímetros para metros
 
-          // LEITURA SEM ECO: quando o feixe não volta (carro escuro, superfície inclinada, sol), o PTFH
-          // pode mandar um valor absurdo (ex.: ~6000 m). Isso NÃO é distância: vira "sem eco".
-          // Vale como feixe interrompido (igual a !isValid), nunca como feixe livre nem como fundo.
-          {
-            float bgSensor = (sensorName == 'A') ? bgDistA : bgDistB;
-            float limite = (bgSensor > 0.30f) ? bgSensor + DIST_ALEM_FUNDO_M : DIST_MAX_M;
-            if (rawDist == 0 || distM > limite || distM > DIST_MAX_M) { isValid = false; if (sensorName == 'A') semEcoA++; else semEcoB++; }
-          }
-          if (!isValid) distM = 0.0f;   // telemetria e gráfico mostram 0 (sem eco) em vez de 6000
-
-          if (sensorName == 'A') { ultimoPacoteMsA = millis(); tentativasA = 0; }
-          else { ultimoPacoteMsB = millis(); tentativasB = 0; }
           if (sensorName == 'A') {
             currentDistA = distM;
             currentValidA = isValid;
@@ -554,40 +466,22 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
           // 1. Objeto passou em frente da parede de fundo (distM < cutoff)
           // 2. OU feixe interrompido / perdeu eco da parede (!isValid ou <= 0.04m)
           bool hasBgCalibrated = (bg > 0.30f);
-          // SEM ECO (leitura inválida ou absurda): uma falha solta é IGNORADA (não corta nem libera).
-          // Só vale como corte quando dura SEM_ECO_CORTE leituras seguidas (carro escuro que não
-          // devolve o feixe); aí o corte conta desde a 1ª leitura sem eco.
-          bool semEco = (!isValid || distM <= 0.04f);
-          uint8_t &runSE = (sensorName == 'A') ? semEcoSeguidosA : semEcoSeguidosB;
-          unsigned long &runSEini = (sensorName == 'A') ? semEcoInicioA : semEcoInicioB;
-          uint8_t runAntes = runSE;
-          int8_t estado;   // 1 = cortado, 0 = livre, -1 = neutro (não muda nada)
-          if (semEco) {
-            if (runSE == 0) runSEini = pktMicros;
-            if (runSE < 255) runSE++;
-            estado = (hasBgCalibrated && runSE >= SEM_ECO_CORTE) ? 1 : -1;
-          } else {
-            runSE = 0;
-            estado = (distM < cutoff) ? 1 : 0;
-          }
+          bool isDistanceTrigger = (isValid && distM < cutoff && distM > 0.04f);
+          bool isBeamInterrupted = (hasBgCalibrated && (!isValid || distM <= 0.04f));
+          bool blocked = isDistanceTrigger || isBeamInterrupted;
 
           bool &isBlocked = (sensorName == 'A') ? isBlockedA : isBlockedB;
           uint8_t &countBlocked = (sensorName == 'A') ? countBlockedA : countBlockedB;
           unsigned long &pendingMicros = (sensorName == 'A') ? pendingMicrosA : pendingMicrosB;
-          uint8_t &countClear = (sensorName == 'A') ? countClearA : countClearB;
-          unsigned long &pendingClear = (sensorName == 'A') ? pendingClearA : pendingClearB;
 
-          if (estado == 1) {
-            // Guarda o horário exato do 1º pacote do corte (se veio logo depois de leituras sem eco,
-            // o corte começou nelas)
+          if (blocked) {
+            // Guarda o timestamp exato do 1º pacote do corte
             if (countBlocked == 0) {
-              pendingMicros = (semEco || runAntes > 0) ? runSEini : pktMicros;
-              if (sensorName == 'A') pendingDistA = semEco ? 0.0f : distM;
-              else pendingDistB = semEco ? 0.0f : distM;
+              pendingMicros = micros();
+              if (sensorName == 'A') pendingDistA = isValid ? distM : 0.0f;
+              else pendingDistB = isValid ? distM : 0.0f;
             }
-            if (semEco && countBlocked + 1 < filterSamplesRequired) countBlocked = filterSamplesRequired - 1;  // a sequência sem eco já confirmou
             if (countBlocked < 255) countBlocked++;
-            countClear = 0;
 
             if (countBlocked >= filterSamplesRequired && !isBlocked) {
               isBlocked = true;
@@ -595,18 +489,11 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
               else trigDistB = pendingDistB;
               onSensorTriggered(sensorName, pendingMicros);
             }
-          } else if (estado == 0) {
+          } else {
             countBlocked = 0;
-            if (isBlocked) {
-              // Libera só depois de filterSamplesRequired pacotes livres seguidos (um reflexo do vidro
-              // ou um vão curto na lataria não conta como fim do carro)
-              if (countClear == 0) pendingClear = pktMicros;
-              if (countClear < 255) countClear++;
-              if (countClear >= filterSamplesRequired) {
-                isBlocked = false;
-                countClear = 0;
-                onSensorCleared(sensorName, pendingClear);
-              }
+            if (isBlocked && isValid && distM >= cutoff) {
+              isBlocked = false;
+              onSensorCleared(sensorName, micros());
             }
           }
         }
@@ -624,15 +511,7 @@ void parseSensorStream(Stream &port, uint8_t *buf, uint8_t &idx, char sensorName
 // Processamento de comandos vindos do Computador / Web App pela Porta de Programação
 void processSerialCommands() {
   while (Serial.available()) {
-    char ch = (char)Serial.read();
-    if (ch != '\n' && ch != '\r') {
-      if (cmdLen < sizeof(cmdBuf) - 1) cmdBuf[cmdLen++] = ch;
-      continue;
-    }
-    if (cmdLen == 0) continue;
-    cmdBuf[cmdLen] = 0;
-    cmdLen = 0;
-    String cmd(cmdBuf);
+    String cmd = Serial.readStringUntil('\n');
     cmd.trim();
     if (cmd.length() == 0) continue;
 
@@ -651,9 +530,8 @@ void processSerialCommands() {
     }
     // Captura dos Fundos Atuais (Comando 'b')
     else if (cmd.equalsIgnoreCase("b")) {
-      // só aceita leitura válida e dentro do alcance (nunca o ~6000 m de "sem eco")
-      if (currentValidA && currentDistA > 0.1f && currentDistA < DIST_MAX_M) bgDistA = currentDistA;
-      if (currentValidB && currentDistB > 0.1f && currentDistB < DIST_MAX_M) bgDistB = currentDistB;
+      if (currentDistA > 0.1f) bgDistA = currentDistA;
+      if (currentDistB > 0.1f) bgDistB = currentDistB;
       OUT.print(F("[DUE] 🎯 Novos Fundos Capturados: Sensor 1 = "));
       OUT.print(bgDistA, 2);
       OUT.print(F("m (Corte: < "));
@@ -672,10 +550,6 @@ void processSerialCommands() {
       OUT.print(F(",\"tolB\":"));
       OUT.print(tolB, 2);
       OUT.println(F("}"));
-      // grava o fundo capturado (vale também depois de religar)
-      bool ok = saveConfig();
-      if (ok) configLoadedFromFlash = true;
-      OUT.print(F("{\"type\":\"SAVED\",\"ok\":")); OUT.print(ok ? F("true") : F("false")); OUT.println(F("}"));
     }
     // Sentido: ab = só A->B, ba = só B->A, r0 = os dois
     else if (cmd.equalsIgnoreCase("ab") || cmd.equalsIgnoreCase("ba") || cmd.equalsIgnoreCase("r0")) {
@@ -772,17 +646,9 @@ void processSerialCommands() {
         OUT.print(F("{\"type\":\"CONFIG\",\"sensorLagMs\":")); OUT.print(sensorLagMs, 2); OUT.println(F("}"));
       }
     }
-    // Linhas de log de distância por segundo (h<n>: 0 = desliga, até 100)
-    else if ((cmd.startsWith("h") || cmd.startsWith("H")) && cmd.length() > 1 && isdigit(cmd.charAt(1))) {   // "help" não entra aqui
-      long v = cmd.substring(1).toInt();
-      if (v >= 0 && v <= 100) {
-        logHz = (uint16_t)v;
-        OUT.print(F("{\"type\":\"CONFIG\",\"logHz\":")); OUT.print(logHz); OUT.println(F("}"));
-      }
-    }
     else if (cmd.equals("?") || cmd.equalsIgnoreCase("help")) {
       OUT.println(F("\n--- COMANDOS DISPONÍVEIS NO ARDUINO DUE ---"));
-      OUT.println(F("  b        -> Captura o fundo e salva"));
+      OUT.println(F("  b        -> Captura distâncias atuais como fundo dos Sensores 1 e 2"));
       OUT.println(F("  ab / ba / r0 -> Sentido: só A->B / só B->A / os dois"));
       OUT.println(F("  d<valor> -> Ajusta distância física entre sensores (ex: d0.50)"));
       OUT.println(F("  t<valor> -> Ajusta tolerância do feixe em metros (ex: t0.50)"));
@@ -792,7 +658,6 @@ void processSerialCommands() {
       OUT.println(F("  z        -> Zera o contador de passagens"));
       OUT.println(F("  ga<m> / gb<m> / g<m> -> Fundo do Sensor 1 / 2 / ambos (ex: ga4.20)"));
       OUT.println(F("  l<km/h>  -> Limite do alarme (ex: l60)"));
-      OUT.println(F("  h<n>     -> Linhas DIST por segundo no log (0 = desliga, ate 100; ex: h20)"));
       OUT.println(F("  o<ms>    -> Correção de tempo do Sensor 2 (ex: o2.5; calculada pelo index)"));
       OUT.println(F("  s        -> Salva a configuração na memória do Arduino"));
       OUT.println(F("  k        -> Mostra a configuração atual (JSON)"));
@@ -806,7 +671,7 @@ void setup() {
   // Inicializa a Porta de Programação do Arduino Due (Pinos 0 e 1 via ATmega16U2)
   Serial.begin(115200);
 
-  // Carrega a configuração salva (fundo, Δs, tolerância, filtro, limite, sentido, log)
+  // Carrega a configuração salva (fundo, Δs, tolerância, filtro, limite, sentido)
   configLoadedFromFlash = loadConfig();
 
   // 1. Configura os pinos de alimentação D2 (Sensor 1) e D3 (Sensor 2)
@@ -839,7 +704,6 @@ void setup() {
 
   delay(200);
   wakeSensors();
-  ultimoPacoteMsA = ultimoPacoteMsB = millis();
 }
 
 // LIMPA O BUFFER: com a medição parada, se um laser acumulou mais de ~5 pacotes (dados velhos),
@@ -854,22 +718,6 @@ void limpaBufferAtrasado(Stream &port, uint8_t &idx, uint8_t countBlocked) {
 }
 
 void loop() {
-  watchdogReset();
-  unsigned long agoraMs = millis();
-  if (alarmeAteMs && (long)(agoraMs - alarmeAteMs) >= 0) {
-    alarmeAteMs = 0;
-    digitalWrite(PIN_ALARM, LOW);
-    if (trapState == IDLE) digitalWrite(PIN_LED_ONBOARD, LOW);
-  }
-  // Sensor mudo (sem pacote): reativa em etapas, sem parar o loop
-  if (agoraMs - ultimoPacoteMsA > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsA > INTERVALO_REATIVA_MS) {
-    ultimaTentativaMsA = agoraMs; iniciaReativacao('A'); idxA = 0;
-  }
-  if (agoraMs - ultimoPacoteMsB > SENSOR_MUDO_MS && agoraMs - ultimaTentativaMsB > INTERVALO_REATIVA_MS) {
-    ultimaTentativaMsB = agoraMs; iniciaReativacao('B'); idxB = 0;
-  }
-  andaReativacao('A');
-  andaReativacao('B');
   // Saída sem travar
   txq.pump();
 
@@ -886,21 +734,15 @@ void loop() {
   // 3. Processa comandos recebidos do computador pela Porta de Programação
   processSerialCommands();
 
-  // Rearme: os dois feixes livres por REARME_MS
-  if (!armado && trapState == IDLE) {
-    if (isBlockedA || isBlockedB) livresDesdeMs = millis();
-    else if (millis() - livresDesdeMs >= REARME_MS) armado = true;
-  } else if (armado) {
-    livresDesdeMs = millis();
-  }
-
   // 4. Watchdog de Timeout de Passagem Incompleta (5 segundos)
   if (trapState == WAITING_B && (micros() - triggerMicrosA > timeoutMicros)) {
-    OUT.println(F("TIMEOUT A"));
-    encerraPassagem();
+    OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"A\"}"));
+    trapState = IDLE;
+    digitalWrite(PIN_LED_ONBOARD, LOW);
   } else if (trapState == WAITING_A && (micros() - triggerMicrosB > timeoutMicros)) {
-    OUT.println(F("TIMEOUT B"));
-    encerraPassagem();
+    OUT.println(F("{\"type\":\"TIMEOUT\",\"from\":\"B\"}"));
+    trapState = IDLE;
+    digitalWrite(PIN_LED_ONBOARD, LOW);
   }
 
   // 5. Cálculo de Taxa de Amostragem (Hz) a cada 1 segundo
@@ -911,22 +753,30 @@ void loop() {
     rateB_Hz = (float)packetCountB / elapsedSec;
     packetCountA = 0;
     packetCountB = 0;
-    lastRateCalcMillis = nowMs;    if (logHz > 0) {
-      OUT.print(F("STATUS hzA=")); OUT.print((int)rateA_Hz);
-      OUT.print(F(" hzB=")); OUT.print((int)rateB_Hz);
-      OUT.print(F(" semEcoA=")); OUT.print(semEcoA);
-      OUT.print(F(" semEcoB=")); OUT.println(semEcoB);
-    }
+    lastRateCalcMillis = nowMs;
   }
 
-  // 6. Log de distâncias (logHz linhas por segundo, pela fila: não trava a medição)
-  if (logHz > 0 && nowMs - lastTelemetryMillis >= 1000UL / logHz) {
+  // 6. Telemetria Contínua para a Interface Web (20 vezes por segundo, pela fila: não trava a medição)
+  if (nowMs - lastTelemetryMillis >= 50UL) {
     lastTelemetryMillis = nowMs;
-    OUT.print(F("DIST t=")); OUT.print(nowMs);
-    OUT.print(F(" A=")); if (currentValidA) OUT.print(currentDistA, 2); else OUT.print('-');
-    OUT.print(F(" B=")); if (currentValidB) OUT.print(currentDistB, 2); else OUT.print('-');
-    OUT.print(F(" cA=")); OUT.print(isBlockedA ? '1' : '0');
-    OUT.print(F(" cB=")); OUT.print(isBlockedB ? '1' : '0');
-    OUT.print(F(" st=")); OUT.println((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
+    OUT.print(F("{\"type\":\"TELEMETRY\",\"distA\":"));
+    OUT.print(currentDistA, 2);
+    OUT.print(F(",\"distB\":"));
+    OUT.print(currentDistB, 2);
+    OUT.print(F(",\"validA\":"));
+    OUT.print(currentValidA ? F("true") : F("false"));
+    OUT.print(F(",\"validB\":"));
+    OUT.print(currentValidB ? F("true") : F("false"));
+    OUT.print(F(",\"blockedA\":"));
+    OUT.print(isBlockedA ? F("true") : F("false"));
+    OUT.print(F(",\"blockedB\":"));
+    OUT.print(isBlockedB ? F("true") : F("false"));
+    OUT.print(F(",\"rateA\":"));
+    OUT.print((int)rateA_Hz);
+    OUT.print(F(",\"rateB\":"));
+    OUT.print((int)rateB_Hz);
+    OUT.print(F(",\"trapState\":\""));
+    OUT.print((trapState == IDLE) ? F("IDLE") : ((trapState == WAITING_B) ? F("WAIT_B") : F("WAIT_A")));
+    OUT.println(F("\"}"));
   }
 }
