@@ -563,10 +563,6 @@
         <span>Filtro anti-ruído</span>
         <span><input type="number" id="cfgFilter" min="1" max="10" value="3" style="width: 90px;"> amostras</span>
       </label>
-      <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quantas linhas DIST (distância dos dois lasers) o Arduino imprime por segundo na porta de programação. 0 desliga (comando h)">
-        <span>Log de distâncias</span>
-        <span><input type="number" id="cfgLogHz" step="5" min="0" max="100" value="20" style="width: 90px;"> /s</span>
-      </label>
       <label style="display: flex; justify-content: space-between; align-items: center; gap: 8px;" title="Quanto o Sensor 2 demora a mais que o Sensor 1 para acusar o corte. Calculado pela calibração com a velocidade real; normalmente fica entre -5 e 5 ms.">
         <span>Correção de tempo do Sensor 2</span>
         <span><input type="number" id="cfgLag" step="0.1" min="-99" max="99" value="0.0" style="width: 90px;"> ms</span>
@@ -1137,7 +1133,7 @@
         if (rB !== null) document.getElementById('rateB').innerText = `${rB} Hz`;
         return;
       }
-      logTerm('DUE', rawLine);
+      if (!rawLine.startsWith('{"type":"TELEMETRY"')) logTerm('DUE', rawLine);   // telemetria 20x/s não enche o terminal
       let m;
       if ((m = rawLine.match(/^PASSAGEM n=(\d+) (A->B|B->A) v=([\d.]+) km\/h dt=([\d.]+) ms ds=([\d.]+) m/))) {
         const kmh = parseFloat(m[3]), dtMs = parseFloat(m[4]);
@@ -1239,7 +1235,6 @@
       }
       else if (data.type === 'CONFIG') {
         if (typeof data.trapDist === 'number') setTrapM(data.trapDist);
-        if (typeof data.logHz === 'number' && cfgLogHz) cfgLogHz.value = data.logHz;
         if (typeof data.sensorLagMs === 'number' && cfgLag) cfgLag.value = data.sensorLagMs.toFixed(2);
         if (SENTIDO_CMD[data.sentido] && cfgSentido) cfgSentido.value = SENTIDO_CMD[data.sentido];
       }
@@ -1284,7 +1279,6 @@
     const cfgTol = document.getElementById('cfgTol');
     const cfgFilter = document.getElementById('cfgFilter');
     const cfgMaxSpeed = document.getElementById('cfgMaxSpeed');
-    const cfgLogHz = document.getElementById('cfgLogHz');
     const cfgLag = document.getElementById('cfgLag');
     const cfgSentido = document.getElementById('cfgSentido');
     const SENTIDO_CMD = { 'A->B': 'ab', 'B->A': 'ba', 'AMBOS': 'r0' };
@@ -1323,7 +1317,6 @@
       if (typeof d.tolA === 'number') { cfgTol.value = d.tolA.toFixed(2); if (tolAInput) tolAInput.value = d.tolA.toFixed(2); if (tolBInput) tolBInput.value = (d.tolB ?? d.tolA).toFixed(2); }
       if (typeof d.filterSamples === 'number') { cfgFilter.value = d.filterSamples; if (filterInput) filterInput.value = d.filterSamples; }
       if (typeof d.maxSpeed === 'number') { cfgMaxSpeed.value = d.maxSpeed; maxSpeedInput.value = d.maxSpeed; }
-      if (typeof d.logHz === 'number') cfgLogHz.value = d.logHz;
       if (typeof d.sensorLagMs === 'number') cfgLag.value = d.sensorLagMs.toFixed(2);
       if (SENTIDO_CMD[d.sentido]) cfgSentido.value = SENTIDO_CMD[d.sentido];
       updateCutoffs();
@@ -1342,8 +1335,6 @@
       if (maxS > 0) cmds.push('l' + maxS.toFixed(1));
       const lag = parseFloat(cfgLag.value);
       if (lag > -100 && lag < 100) cmds.push('o' + lag.toFixed(2));
-      const logHz = parseInt(cfgLogHz.value, 10);
-      if (logHz >= 0 && logHz <= 100) cmds.push('h' + logHz);
       cmds.push(cfgSentido.value);
       for (const c of cmds) { await sendDueCommand(c); await sleepMs(120); }
       applyConfigToFields({ bgA, bgB, trapDist: trap, tolA: tol, tolB: tol, filterSamples: filt, maxSpeed: maxS });
